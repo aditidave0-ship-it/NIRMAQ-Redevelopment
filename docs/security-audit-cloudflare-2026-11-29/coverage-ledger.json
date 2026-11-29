@@ -1,0 +1,3034 @@
+[
+ {
+  "coverage_id": ".gitignore%23secret%20files::git%20history%23secret%20sweep::repo::Obvious%20things",
+  "canonical_refs": {
+   "surface": ".gitignore#secret files",
+   "boundary": "git history#secret sweep",
+   "subsystem": "repo",
+   "attack_class": "Obvious things"
+  },
+  "surface": ".gitignore#secret files",
+  "boundary": "git history#secret sweep",
+  "subsystem": "repo",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   ".gitignore",
+   "pnpm-lock.yaml"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+   "CLOUD-AND-DEPLOYMENT.md#Configuration and secret lifecycle attack classes",
+   "CLOUD-AND-DEPLOYMENT.md#Universal moves",
+   "CLOUD-AND-DEPLOYMENT.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   ".gitignore",
+   "pnpm-lock.yaml"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     ".gitignore",
+     "pnpm-lock.yaml"
+    ],
+    "invariant": "No live secret is committed and .env files are ignored",
+    "method": "source",
+    "result": "Rejected: .gitignore does not ignore .env files, so a future .env could be committed accidentally (gitignore-missing-dotenv). Rejected: Candidate: live secrets are committed to git history (h-live-secrets-in-git).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "gitignore-missing-dotenv",
+   "h-live-secrets-in-git"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Flib%2Femail.ts%23breach%20notification%20templates::artifacts%2Fapi-server%2Fsrc%2Flib%2Femail.ts%23escapeHtml::artifacts%2Fapi-server::Injection",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/lib/email.ts#breach notification templates",
+   "boundary": "artifacts/api-server/src/lib/email.ts#escapeHtml",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Injection"
+  },
+  "surface": "artifacts/api-server/src/lib/email.ts#breach notification templates",
+  "boundary": "artifacts/api-server/src/lib/email.ts#escapeHtml",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Injection",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/email.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Injection",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Injection attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "covered",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/email.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/email.ts"
+    ],
+    "invariant": "Breach-notification templates cannot send email and escape all interpolated values",
+    "method": "source",
+    "result": "No finding. Breach templates are draft-only (no send path); all interpolated fields are HTML-escaped.",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Flib%2Femail.ts%23email%20templates::artifacts%2Fapi-server%2Fsrc%2Flib%2Femail.ts%23escapeHtml::artifacts%2Fapi-server::Injection",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/lib/email.ts#email templates",
+   "boundary": "artifacts/api-server/src/lib/email.ts#escapeHtml",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Injection"
+  },
+  "surface": "artifacts/api-server/src/lib/email.ts#email templates",
+  "boundary": "artifacts/api-server/src/lib/email.ts#escapeHtml",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Injection",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/email.ts",
+   "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Injection",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/email.ts",
+   "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/email.ts",
+     "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+    ],
+    "invariant": "Email templates escape all interpolated user values; subjects carry no user input",
+    "method": "source",
+    "result": "Rejected: Gist attack 1: stored XSS through user content (h-stored-xss-user-content).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-stored-xss-user-content"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Flib%2Fsession.ts%23password%20hashing::artifacts%2Fapi-server%2Fsrc%2Flib%2Fsession.ts%23hashPassword::artifacts%2Fapi-server::Cryptography%20and%20secrets",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/lib/session.ts#password hashing",
+   "boundary": "artifacts/api-server/src/lib/session.ts#hashPassword",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Cryptography and secrets"
+  },
+  "surface": "artifacts/api-server/src/lib/session.ts#password hashing",
+  "boundary": "artifacts/api-server/src/lib/session.ts#hashPassword",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Cryptography and secrets",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/session.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Cryptography and secrets",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/session.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/session.ts",
+     "artifacts/api-server/src/lib/auth-tokens.ts"
+    ],
+    "invariant": "Passwords are stored as salted scrypt hashes with pinned parameters",
+    "method": "source",
+    "result": "Rejected: Prompt H claim: passwords are stored in plain text (h-passwords-plaintext). Rejected: Prompt H minor: scrypt parameters are unpinned, so password hashing is weak (h-scrypt-params-unpinned).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-passwords-plaintext",
+   "h-scrypt-params-unpinned"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Flib%2Fstandard-rate-limit.ts%23standard%20rate%20limit::artifacts%2Fapi-server%2Fsrc%2Froutes%2Findex.ts%23router%20mount::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/lib/standard-rate-limit.ts#standard rate limit",
+   "boundary": "artifacts/api-server/src/routes/index.ts#router mount",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/lib/standard-rate-limit.ts#standard rate limit",
+  "boundary": "artifacts/api-server/src/routes/index.ts#router mount",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/standard-rate-limit.ts",
+   "artifacts/api-server/src/routes/index.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Resource exhaustion attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/standard-rate-limit.ts",
+   "artifacts/api-server/src/routes/index.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/standard-rate-limit.ts",
+     "artifacts/api-server/src/routes/index.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts"
+    ],
+    "invariant": "The standard rate limit bounds every non-health route and its buckets do not grow without bound",
+    "method": "source",
+    "result": "Confirmed (low): auth_rate_limits is never pruned: L's standard tier mints rows forever and one global row serializes all limiter upserts (auth-rate-limits-never-pruned).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "auth-rate-limits-never-pruned"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Frenova-app.ts%23CORS%20and%20security%20headers::artifacts%2Fapi-server%2Fsrc%2Frenova-app.ts%23cors::artifacts%2Fapi-server::Obvious%20things",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/renova-app.ts#CORS and security headers",
+   "boundary": "artifacts/api-server/src/renova-app.ts#cors",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Obvious things"
+  },
+  "surface": "artifacts/api-server/src/renova-app.ts#CORS and security headers",
+  "boundary": "artifacts/api-server/src/renova-app.ts#cors",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "artifacts/renova/vercel.json",
+   "artifacts/renova/index.html"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules",
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#Cross-origin messaging and network attack classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "artifacts/renova/vercel.json",
+   "artifacts/renova/index.html"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/renova-app.ts",
+     "artifacts/renova/vercel.json",
+     "artifacts/renova/index.html"
+    ],
+    "invariant": "CORS is an exact-match allow-list (fail-closed) and security headers are set on both hosts",
+    "method": "source",
+    "result": "Needs validation: Production CORS_ORIGINS value is unknown: credentials are allowed, so the origin list must be exactly the approved hosts (cors-origins-production-value). Rejected: No security headers on either side: no CSP, HSTS, X-Frame-Options, X-Content-Type-Options or Referrer-Policy (missing-security-headers).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "cors-origins-production-value",
+   "missing-security-headers"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Frenova-app.ts%23body%20parsers::pnpm-lock.yaml%23body-parser%402.3.0::artifacts%2Fapi-server::Obvious%20things",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/renova-app.ts#body parsers",
+   "boundary": "pnpm-lock.yaml#body-parser@2.3.0",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Obvious things"
+  },
+  "surface": "artifacts/api-server/src/renova-app.ts#body parsers",
+  "boundary": "pnpm-lock.yaml#body-parser@2.3.0",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "pnpm-lock.yaml",
+   "artifacts/api-server/package.json"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "SUPPLY-CHAIN-AND-RELEASE.md#Core discipline",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Dependency and build-input attack classes",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Universal moves",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Validation rules",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Computational amplification attack classes",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "pnpm-lock.yaml",
+   "artifacts/api-server/package.json"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/renova-app.ts",
+     "pnpm-lock.yaml",
+     "artifacts/api-server/package.json"
+    ],
+    "invariant": "Request-body parsing cannot crash the API process via a crafted compressed body",
+    "method": "source",
+    "result": "Needs validation: API process model is unknown: it bounds the blast radius of the body-parser crash (and any future process crash) (api-process-model-unknown). Confirmed (medium): body-parser 2.3.0 (CVE-2026-111181): one unauthenticated request crashes the API process (body-parser-cve-2026-111181-dos). Needs validation: Production Node.js version vs CVE-2026-111497 (Node.js Brotli, critical 9.2, CISA KEV): runtime version is unknown (node-brotli-cve-2026-111497-runtime).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "api-process-model-unknown",
+   "body-parser-cve-2026-111181-dos",
+   "node-brotli-cve-2026-111497-runtime"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Frenova-app.ts%23trust%20proxy::artifacts%2Fapi-server%2Fsrc%2Frenova-app.ts%23trust%20proxy::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/renova-app.ts#trust proxy",
+   "boundary": "artifacts/api-server/src/renova-app.ts#trust proxy",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/renova-app.ts#trust proxy",
+  "boundary": "artifacts/api-server/src/renova-app.ts#trust proxy",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts",
+   "artifacts/renova/vercel.json"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Quota and scheduling attack classes",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_needs_validation",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/renova-app.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts",
+   "artifacts/renova/vercel.json"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/renova-app.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts",
+     "artifacts/renova/vercel.json"
+    ],
+    "invariant": "The client IP used by IP-keyed rate limits cannot be spoofed by a prepended X-Forwarded-For entry",
+    "method": "source",
+    "result": "Needs validation: trust proxy: 1 plus IP-keyed rate limits: whether X-Forwarded-For can be spoofed depends on the deployment, and it is unknown (trust-proxy-xff-rate-limit-spoofing).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "trust-proxy-xff-rate-limit-spoofing"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%23Zod%20and%20Drizzle%20queries::lib%2Fapi-zod%2Fsrc%2Fgenerated%2Fapi.ts%23schemas::artifacts%2Fapi-server::Injection",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes#Zod and Drizzle queries",
+   "boundary": "lib/api-zod/src/generated/api.ts#schemas",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Injection"
+  },
+  "surface": "artifacts/api-server/src/routes#Zod and Drizzle queries",
+  "boundary": "lib/api-zod/src/generated/api.ts#schemas",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Injection",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/opportunities.ts",
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/routes/privacy.ts",
+   "lib/api-zod/src/generated/api.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Injection",
+  "selected_companion_blocks": [],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/opportunities.ts",
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/routes/privacy.ts",
+   "lib/api-zod/src/generated/api.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/opportunities.ts",
+     "artifacts/api-server/src/routes/enquiries.ts",
+     "artifacts/api-server/src/routes/privacy.ts",
+     "lib/api-zod/src/generated/api.ts"
+    ],
+    "invariant": "All mutating handlers validate input with Zod and all queries are Drizzle-parameterised",
+    "method": "source",
+    "result": "Rejected: Gist attack 10: negative or zero quantities (h-negative-quantity). Rejected: Prompt H claim: SQL injection through unvalidated input (h-sql-injection-unvalidated-input).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-negative-quantity",
+   "h-sql-injection-unvalidated-input"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23POST%20%2Fauth%2Flogin::artifacts%2Fapi-server%2Fsrc%2Flib%2Fsession.ts%23createSession::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/login",
+   "boundary": "artifacts/api-server/src/lib/session.ts#createSession",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/login",
+  "boundary": "artifacts/api-server/src/lib/session.ts#createSession",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/session.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/session.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/session.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts"
+    ],
+    "invariant": "Login enforces per-account and per-IP rate limits, verifies passwords in constant time, and rotates sessions",
+    "method": "source",
+    "result": "Confirmed (low): Per-account rate limits let anyone lock out a victim account and invalidate their OTP / reset link (auth-rate-limit-per-account-lockout). Rejected: Gist attack 11: login-code (OTP) guessing (h-otp-brute-force). Confirmed (low): No session rotation or cap on login: a stolen session survives the victim signing in again (session-no-rotation-on-login).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "auth-rate-limit-per-account-lockout",
+   "h-otp-brute-force",
+   "session-no-rotation-on-login"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23POST%20%2Fauth%2Fregister::artifacts%2Fapi-server%2Fsrc%2Flib%2Frole-policy.ts%23registrationIdentity::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/register",
+   "boundary": "artifacts/api-server/src/lib/role-policy.ts#registrationIdentity",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/register",
+  "boundary": "artifacts/api-server/src/lib/role-policy.ts#registrationIdentity",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/role-policy.ts",
+   "artifacts/api-server/src/lib/registration-release.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/role-policy.ts",
+   "artifacts/api-server/src/lib/registration-release.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/role-policy.ts",
+     "artifacts/api-server/src/lib/registration-release.ts"
+    ],
+    "invariant": "Registration cannot create an ADMIN and cannot be opened by a test bypass in production",
+    "method": "source",
+    "result": "Rejected: Prompt H claim: registration can create an admin (h-registration-creates-admin). Confirmed (medium): Registration test bypass has no production guard: if RENOVA_REGISTRATION_TEST_TOKEN is set in production, closed registration is fully bypassed (registration-test-bypass-no-production-guard).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-registration-creates-admin",
+   "registration-test-bypass-no-production-guard"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23POST%20%2Fauth%2Freset-password::artifacts%2Fapi-server%2Fsrc%2Flib%2Fauth-rate-limit.ts%23RESET_PASSWORD::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/reset-password",
+   "boundary": "artifacts/api-server/src/lib/auth-rate-limit.ts#RESET_PASSWORD",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/reset-password",
+  "boundary": "artifacts/api-server/src/lib/auth-rate-limit.ts#RESET_PASSWORD",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Resource exhaustion attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "covered",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts"
+    ],
+    "invariant": "Reset-password tokens are single-use, hashed, and rate-limited per token and per IP",
+    "method": "source",
+    "result": "No finding. Reset token is hashed before bucketing; per-token 5/hr + per-IP 50/hr; lookup is by token hash with a generic 400 and no validity oracle.",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23POST%20%2Fauth%2Freset-password::artifacts%2Fapi-server%2Fsrc%2Flib%2Fauth-tokens.ts%23issueAuthToken::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/reset-password",
+   "boundary": "artifacts/api-server/src/lib/auth-tokens.ts#issueAuthToken",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/reset-password",
+  "boundary": "artifacts/api-server/src/lib/auth-tokens.ts#issueAuthToken",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/auth-tokens.ts"
+    ],
+    "invariant": "Reset-password tokens are single-use, hashed, and expire within an hour",
+    "method": "source",
+    "result": "Rejected: Candidate: POST /auth/reset-password has no rate limit, so tokens can be brute-forced (h-reset-password-no-rate-limit).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-reset-password-no-rate-limit"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23POST%20%2Fauth%2Fverify-email::artifacts%2Fapi-server%2Fsrc%2Flib%2Fauth-tokens.ts%23verifyEmailOtpHash::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/verify-email",
+   "boundary": "artifacts/api-server/src/lib/auth-tokens.ts#verifyEmailOtpHash",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#POST /auth/verify-email",
+  "boundary": "artifacts/api-server/src/lib/auth-tokens.ts#verifyEmailOtpHash",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/auth-tokens.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/auth-tokens.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts"
+    ],
+    "invariant": "Email-verification OTPs are single-use, HMAC-bound, attempt-capped, and expire within 10 minutes",
+    "method": "source",
+    "result": "Rejected: Gist attack 11: login-code (OTP) guessing (h-otp-brute-force). Rejected: Gist attack 9: race conditions on check-then-act paths (h-race-condition-check-then-act).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-otp-brute-force",
+   "h-race-condition-check-then-act"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23auth%20rate%20limits::artifacts%2Fapi-server%2Fsrc%2Flib%2Fauth-rate-limit.ts%23enforceAuthRateLimit::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#auth rate limits",
+   "boundary": "artifacts/api-server/src/lib/auth-rate-limit.ts#enforceAuthRateLimit",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#auth rate limits",
+  "boundary": "artifacts/api-server/src/lib/auth-rate-limit.ts#enforceAuthRateLimit",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/auth-rate-limit.ts",
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Quota and scheduling attack classes",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/auth-rate-limit.ts",
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/auth-rate-limit.ts",
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/routes/privacy.ts"
+    ],
+    "invariant": "Auth rate limits cannot be used to lock a victim out or to exhaust a stranger's budget",
+    "method": "source",
+    "result": "Confirmed (low): Per-account rate limits let anyone lock out a victim account and invalidate their OTP / reset link (auth-rate-limit-per-account-lockout). Confirmed (low): auth_rate_limits is never pruned: L's standard tier mints rows forever and one global row serializes all limiter upserts (auth-rate-limits-never-pruned). Rejected: Gist attack 11: login-code (OTP) guessing (h-otp-brute-force).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "auth-rate-limit-per-account-lockout",
+   "auth-rate-limits-never-pruned",
+   "h-otp-brute-force"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fauth.ts%23first%20admin%20provisioning::artifacts%2Fapi-server%2Fsrc%2Flib%2Fregistration-release.ts%23isPublicRegistrationOpen::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/auth.ts#first admin provisioning",
+   "boundary": "artifacts/api-server/src/lib/registration-release.ts#isPublicRegistrationOpen",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/auth.ts#first admin provisioning",
+  "boundary": "artifacts/api-server/src/lib/registration-release.ts#isPublicRegistrationOpen",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/role-policy.ts",
+   "artifacts/api-server/src/lib/registration-release.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+   "CLOUD-AND-DEPLOYMENT.md#Workload identity and IAM attack classes",
+   "CLOUD-AND-DEPLOYMENT.md#Universal moves",
+   "CLOUD-AND-DEPLOYMENT.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_needs_validation",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/auth.ts",
+   "artifacts/api-server/src/lib/role-policy.ts",
+   "artifacts/api-server/src/lib/registration-release.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/auth.ts",
+     "artifacts/api-server/src/lib/role-policy.ts",
+     "artifacts/api-server/src/lib/registration-release.ts"
+    ],
+    "invariant": "A first ADMIN can be provisioned only through a reviewed operator path, not by self-registration",
+    "method": "source",
+    "result": "Needs validation: First-admin provisioning path exists (CLI) but no admin is named and it has not been run in production (first-admin-provisioning-missing).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "first-admin-provisioning-missing"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fenquiries.ts%23GET%20%2Fadmin%2Fenquiries::artifacts%2Fapi-server%2Fsrc%2Flib%2Fsession.ts%23requireRole::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/enquiries.ts#GET /admin/enquiries",
+   "boundary": "artifacts/api-server/src/lib/session.ts#requireRole",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/enquiries.ts#GET /admin/enquiries",
+  "boundary": "artifacts/api-server/src/lib/session.ts#requireRole",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/lib/session.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Tenant and object-isolation attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/lib/session.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/enquiries.ts",
+     "artifacts/api-server/src/lib/session.ts"
+    ],
+    "invariant": "Admin enquiry routes require an existing ADMIN and never leak cross-org data",
+    "method": "source",
+    "result": "Rejected: Prompt H claim: admin routes have no authentication (h-admin-routes-no-auth). Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-admin-routes-no-auth",
+   "h-idor-cross-org"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fenquiries.ts%23POST%20%2Fenquiries::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fenquiries.ts%23requestFingerprint::artifacts%2Fapi-server::Feature%20abuse%20and%20data%20leakage",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/enquiries.ts#POST /enquiries",
+   "boundary": "artifacts/api-server/src/routes/enquiries.ts#requestFingerprint",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Feature abuse and data leakage"
+  },
+  "surface": "artifacts/api-server/src/routes/enquiries.ts#POST /enquiries",
+  "boundary": "artifacts/api-server/src/routes/enquiries.ts#requestFingerprint",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Feature abuse and data leakage",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/lib/consent-policy.ts",
+   "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+  "selected_companion_blocks": [
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Quota and scheduling attack classes",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "artifacts/api-server/src/lib/consent-policy.ts",
+   "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/enquiries.ts",
+     "artifacts/api-server/src/lib/consent-policy.ts",
+     "artifacts/api-server/src/lib/enquiry-email-jobs.ts"
+    ],
+    "invariant": "Enquiry submission is rate-limited globally (not just per fingerprint) and never fakes success",
+    "method": "source",
+    "result": "Rejected: Unauthenticated enquiry endpoint: the IP+email fingerprint rate limit is defeated by rotating both, enabling unbounded email-send spend and admin notification flooding (enquiry-rate-limit-ip-rotation). Rejected: Gist attack 9: race conditions on check-then-act paths (h-race-condition-check-then-act). Needs validation: trust proxy: 1 plus IP-keyed rate limits: whether X-Forwarded-For can be spoofed depends on the deployment, and it is unknown (trust-proxy-xff-rate-limit-spoofing).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "enquiry-rate-limit-ip-rotation",
+   "h-race-condition-check-then-act",
+   "trust-proxy-xff-rate-limit-spoofing"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Ffeasibility.ts%23GET%20%2Ffeasibility%2F%3Aid::artifacts%2Fapi-server%2Fsrc%2Flib%2Ffeasibility-policy.ts%23assertFeasibilityOwnership::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/feasibility.ts#GET /feasibility/:id",
+   "boundary": "artifacts/api-server/src/lib/feasibility-policy.ts#assertFeasibilityOwnership",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/feasibility.ts#GET /feasibility/:id",
+  "boundary": "artifacts/api-server/src/lib/feasibility-policy.ts#assertFeasibilityOwnership",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/feasibility-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Tenant and object-isolation attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/feasibility-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/feasibility.ts",
+     "artifacts/api-server/src/lib/feasibility-policy.ts"
+    ],
+    "invariant": "Feasibility reads enforce society ownership and return 404 (not 403) on a mismatch",
+    "method": "source",
+    "result": "Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-idor-cross-org"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Ffeasibility.ts%23POST%20%2Ffeasibility%2F%3Aid%2Fdocuments::artifacts%2Fapi-server%2Fsrc%2Flib%2Ffeasibility-policy.ts%23documentContentMatchesType::artifacts%2Fapi-server::Resource%20and%20file%20handling",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/feasibility.ts#POST /feasibility/:id/documents",
+   "boundary": "artifacts/api-server/src/lib/feasibility-policy.ts#documentContentMatchesType",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Resource and file handling"
+  },
+  "surface": "artifacts/api-server/src/routes/feasibility.ts#POST /feasibility/:id/documents",
+  "boundary": "artifacts/api-server/src/lib/feasibility-policy.ts#documentContentMatchesType",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Resource and file handling",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/feasibility-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Resource and file handling",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Tenant and object-isolation attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Core discipline",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Resource accumulation attack classes",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Universal moves",
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/feasibility-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/feasibility.ts",
+     "artifacts/api-server/src/lib/feasibility-policy.ts"
+    ],
+    "invariant": "Feasibility document uploads are allow-listed, magic-byte-checked, size-capped, count-capped, and atomic",
+    "method": "source",
+    "result": "Confirmed (medium): Feasibility document hard cap is raceable (TOCTOU): concurrent uploads exceed the 20-document cap (feasibility-document-cap-race-toctou). Rejected: No quota on feasibility requests or document uploads: an authenticated society can create unlimited requests and 10 MB uploads (private Blob storage cost) (feasibility-no-upload-quota). Rejected: Gist attack 12: uploading a malicious file (h-upload-validation). Confirmed (low): Unbounded list endpoints (no limit/pagination): any authenticated user can enumerate the whole directory in one request (unbounded-list-endpoints-no-pagination).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "feasibility-document-cap-race-toctou",
+   "feasibility-no-upload-quota",
+   "h-upload-validation",
+   "unbounded-list-endpoints-no-pagination"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Ffeasibility.ts%23feasibility%20quotas::artifacts%2Fapi-server%2Fsrc%2Froutes%2Ffeasibility.ts%23document%20count%20cap::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/feasibility.ts#feasibility quotas",
+   "boundary": "artifacts/api-server/src/routes/feasibility.ts#document count cap",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/feasibility.ts#feasibility quotas",
+  "boundary": "artifacts/api-server/src/routes/feasibility.ts#document count cap",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Resource exhaustion attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/feasibility.ts",
+   "artifacts/api-server/src/lib/auth-rate-limit.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/feasibility.ts",
+     "artifacts/api-server/src/lib/auth-rate-limit.ts"
+    ],
+    "invariant": "Feasibility creation and document quotas bound cost and admin triage work per society",
+    "method": "source",
+    "result": "Confirmed (low): Feasibility creation has a rate but no cap: a society account can accumulate unlimited requests (5/day forever) (feasibility-create-rate-no-cap).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "feasibility-create-rate-no-cap"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fhealth.ts%23GET%20%2Freadyz::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fhealth.ts%23requiredSchemaColumns::artifacts%2Fapi-server::Obvious%20things",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/health.ts#GET /readyz",
+   "boundary": "artifacts/api-server/src/routes/health.ts#requiredSchemaColumns",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Obvious things"
+  },
+  "surface": "artifacts/api-server/src/routes/health.ts#GET /readyz",
+  "boundary": "artifacts/api-server/src/routes/health.ts#requiredSchemaColumns",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/health.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_needs_validation",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/health.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/health.ts",
+     "artifacts/api-server/src/renova-app.ts"
+    ],
+    "invariant": "Readiness reflects the real database state and backup/recovery is configured and rehearsed",
+    "method": "source",
+    "result": "Needs validation: Neon backup / recovery is unverified (production baseline is now verified) (neon-backup-recovery-unverified).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "neon-backup-recovery-unverified"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fopportunities.ts%23GET%20%2Fopportunities::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fopportunities.ts%23organizationId%20scope::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/opportunities.ts#GET /opportunities",
+   "boundary": "artifacts/api-server/src/routes/opportunities.ts#organizationId scope",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/opportunities.ts#GET /opportunities",
+  "boundary": "artifacts/api-server/src/routes/opportunities.ts#organizationId scope",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/opportunities.ts",
+   "artifacts/api-server/src/lib/opportunity-policy.ts",
+   "artifacts/api-server/src/lib/profile-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Tenant and object-isolation attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/opportunities.ts",
+   "artifacts/api-server/src/lib/opportunity-policy.ts",
+   "artifacts/api-server/src/lib/profile-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/opportunities.ts",
+     "artifacts/api-server/src/lib/opportunity-policy.ts",
+     "artifacts/api-server/src/lib/profile-policy.ts"
+    ],
+    "invariant": "Opportunity discovery returns only PUBLISHED rows, escapes search wildcards, and is paginated",
+    "method": "source",
+    "result": "Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org). Rejected: Prompt H minor: unescaped %/_ in the opportunities ilike search is a vulnerability (h-opportunities-ilike-wildcard). Confirmed (low): Unbounded list endpoints (no limit/pagination): any authenticated user can enumerate the whole directory in one request (unbounded-list-endpoints-no-pagination).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-idor-cross-org",
+   "h-opportunities-ilike-wildcard",
+   "unbounded-list-endpoints-no-pagination"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23GET%20%2Fadmin%2Fprivacy-requests::artifacts%2Fapi-server%2Fsrc%2Flib%2Fprivacy-policy.ts%23assertPrivacyStatusTransition::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/privacy.ts#GET /admin/privacy-requests",
+   "boundary": "artifacts/api-server/src/lib/privacy-policy.ts#assertPrivacyStatusTransition",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/privacy.ts#GET /admin/privacy-requests",
+  "boundary": "artifacts/api-server/src/lib/privacy-policy.ts#assertPrivacyStatusTransition",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/privacy.ts",
+   "artifacts/api-server/src/lib/privacy-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Deletion, revocation, and lifecycle attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/privacy.ts",
+   "artifacts/api-server/src/lib/privacy-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/privacy.ts",
+     "artifacts/api-server/src/lib/privacy-policy.ts"
+    ],
+    "invariant": "Admin privacy-request routes require an existing ADMIN and never leak requester data",
+    "method": "source",
+    "result": "Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-idor-cross-org"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23POST%20%2Fprivacy%2Frequests::artifacts%2Fapi-server%2Fsrc%2Flib%2Fprivacy-tokens.ts%23verifyPrivacyTokenHash::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+   "boundary": "artifacts/api-server/src/lib/privacy-tokens.ts#verifyPrivacyTokenHash",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+  "boundary": "artifacts/api-server/src/lib/privacy-tokens.ts#verifyPrivacyTokenHash",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/privacy.ts",
+   "artifacts/api-server/src/lib/privacy-tokens.ts",
+   "artifacts/api-server/src/lib/privacy-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Deletion, revocation, and lifecycle attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/privacy.ts",
+   "artifacts/api-server/src/lib/privacy-tokens.ts",
+   "artifacts/api-server/src/lib/privacy-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/privacy.ts",
+     "artifacts/api-server/src/lib/privacy-tokens.ts",
+     "artifacts/api-server/src/lib/privacy-policy.ts"
+    ],
+    "invariant": "Privacy requests do not leak the existence or status of another person's request, and status tokens are short-lived",
+    "method": "source",
+    "result": "Rejected: Candidate: GET /privacy/requests/:reference/status has no rate limit, so status tokens can be brute-forced (h-privacy-status-no-rate-limit). Rejected: Gist attack 9: race conditions on check-then-act paths (h-race-condition-check-then-act). Confirmed (low): POST /privacy/requests reveals whether an email has an open privacy request of a given type (privacy-request-existence-oracle). Confirmed (low): Privacy status token is a 90-day bearer with no per-token attempt cap, and a single admin can bypass email-ownership proof (privacy-status-token-long-lived-no-attempt-cap).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-privacy-status-no-rate-limit",
+   "h-race-condition-check-then-act",
+   "privacy-request-existence-oracle",
+   "privacy-status-token-long-lived-no-attempt-cap"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23consent%20ledger::artifacts%2Fapi-server%2Fsrc%2Flib%2Fconsent-policy.ts%23consentEventForEnquiry::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/privacy.ts#consent ledger",
+   "boundary": "artifacts/api-server/src/lib/consent-policy.ts#consentEventForEnquiry",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/privacy.ts#consent ledger",
+  "boundary": "artifacts/api-server/src/lib/consent-policy.ts#consentEventForEnquiry",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/lib/consent-policy.ts",
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "docs/phase-b-privacy-design.md"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Deletion, revocation, and lifecycle attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/lib/consent-policy.ts",
+   "artifacts/api-server/src/routes/enquiries.ts",
+   "docs/phase-b-privacy-design.md"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/lib/consent-policy.ts",
+     "artifacts/api-server/src/routes/enquiries.ts",
+     "docs/phase-b-privacy-design.md"
+    ],
+    "invariant": "Consent can be withdrawn through a self-serve endpoint that records a WITHDRAWN event",
+    "method": "source",
+    "result": "Confirmed (low): Consent withdrawal has no API: the ledger supports WITHDRAWN but nothing can write it (consent-withdrawal-no-endpoint).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "consent-withdrawal-no-endpoint"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprofiles.ts%23PUT%20%2Fprofiles%2Fme::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprofiles.ts%23organizationId%20scope::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/profiles.ts#PUT /profiles/me",
+   "boundary": "artifacts/api-server/src/routes/profiles.ts#organizationId scope",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/profiles.ts#PUT /profiles/me",
+  "boundary": "artifacts/api-server/src/routes/profiles.ts#organizationId scope",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/profiles.ts",
+   "artifacts/api-server/src/lib/profile-policy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Tenant and object-isolation attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/profiles.ts",
+   "artifacts/api-server/src/lib/profile-policy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/profiles.ts",
+     "artifacts/api-server/src/lib/profile-policy.ts"
+    ],
+    "invariant": "Profile fields cannot inject a javascript:/data: URL that a future renderer would execute",
+    "method": "source",
+    "result": "Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org). Rejected: Gist attack 6: self-promotion via mass assignment (h-mass-assignment-promotion). Rejected: Gist attack 10: negative or zero quantities (h-negative-quantity).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-idor-cross-org",
+   "h-mass-assignment-promotion",
+   "h-negative-quantity"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Frenova.ts%23GET%20%2Fdashboard::artifacts%2Fapi-server%2Fsrc%2Froutes%2Findex.ts%23renovaRouter%20mount%20without%20auth::artifacts%2Fapi-server::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/renova.ts#GET /dashboard",
+   "boundary": "artifacts/api-server/src/routes/index.ts#renovaRouter mount without auth",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/api-server/src/routes/renova.ts#GET /dashboard",
+  "boundary": "artifacts/api-server/src/routes/index.ts#renovaRouter mount without auth",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/renova.ts",
+   "artifacts/api-server/src/routes/index.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/renova.ts",
+   "artifacts/api-server/src/routes/index.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/renova.ts",
+     "artifacts/api-server/src/routes/index.ts",
+     "artifacts/api-server/src/renova-app.ts"
+    ],
+    "invariant": "No unauthenticated demo API exists; no fictional data is rendered as a real workspace",
+    "method": "source",
+    "result": "Rejected: Unauthenticated legacy demo API: read and write fictional society/project data that the live workspace renders as real (legacy-demo-api-unauthenticated).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "legacy-demo-api-unauthenticated"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fsandbox-billing.ts%23GET%20%2Fbilling%2Fproducts::artifacts%2Fapi-server%2Fsrc%2Flib%2Fsandbox-payment.ts%23sandboxPaymentConfig::artifacts%2Fapi-server::Feature%20abuse%20and%20data%20leakage",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/sandbox-billing.ts#GET /billing/products",
+   "boundary": "artifacts/api-server/src/lib/sandbox-payment.ts#sandboxPaymentConfig",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Feature abuse and data leakage"
+  },
+  "surface": "artifacts/api-server/src/routes/sandbox-billing.ts#GET /billing/products",
+  "boundary": "artifacts/api-server/src/lib/sandbox-payment.ts#sandboxPaymentConfig",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Feature abuse and data leakage",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/sandbox-billing.ts",
+   "lib/db/src/schema/index.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Derived-data and disclosure attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/sandbox-billing.ts",
+   "lib/db/src/schema/index.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/sandbox-billing.ts",
+     "lib/db/src/schema/index.ts"
+    ],
+    "invariant": "Billing product lists return only the fields the caller needs and are paginated",
+    "method": "source",
+    "result": "Confirmed (low): GET /billing/products returns full product rows, including the internal approvalReference, to any SOCIETY user (sandbox-products-approval-reference-disclosure). Confirmed (low): Unbounded list endpoints (no limit/pagination): any authenticated user can enumerate the whole directory in one request (unbounded-list-endpoints-no-pagination).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "sandbox-products-approval-reference-disclosure",
+   "unbounded-list-endpoints-no-pagination"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fapi-server%2Fsrc%2Froutes%2Fsandbox-billing.ts%23POST%20%2Fbilling%2Fwebhook::artifacts%2Fapi-server%2Fsrc%2Flib%2Fsandbox-payment.ts%23validWebhookSignature::artifacts%2Fapi-server::Business%20logic",
+  "canonical_refs": {
+   "surface": "artifacts/api-server/src/routes/sandbox-billing.ts#POST /billing/webhook",
+   "boundary": "artifacts/api-server/src/lib/sandbox-payment.ts#validWebhookSignature",
+   "subsystem": "artifacts/api-server",
+   "attack_class": "Business logic"
+  },
+  "surface": "artifacts/api-server/src/routes/sandbox-billing.ts#POST /billing/webhook",
+  "boundary": "artifacts/api-server/src/lib/sandbox-payment.ts#validWebhookSignature",
+  "subsystem": "artifacts/api-server",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "artifacts/api-server/src/routes/sandbox-billing.ts",
+   "artifacts/api-server/src/lib/sandbox-payment.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#HTTP framing and cache attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/api-server/src/routes/sandbox-billing.ts",
+   "artifacts/api-server/src/lib/sandbox-payment.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/api-server/src/routes/sandbox-billing.ts",
+     "artifacts/api-server/src/lib/sandbox-payment.ts"
+    ],
+    "invariant": "Payment webhooks are HMAC-verified, amount-checked, and deduplicated before any state change",
+    "method": "source",
+    "result": "Rejected: Gist attack 8: fake payment via a forged client callback or webhook (h-fake-payment-callback). Rejected: Prompt H claim: a live payment path exists and prices can be edited (h-live-payment-price-edit). Rejected: Gist attack 9: race conditions on check-then-act paths (h-race-condition-check-then-act).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-fake-payment-callback",
+   "h-live-payment-price-edit",
+   "h-race-condition-check-then-act"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Fmockup-sandbox%2Fsrc%2FApp.tsx%23mockup%20sandbox::artifacts%2Fmockup-sandbox%2Fvite.config.ts%23dev%20server::artifacts%2Fmockup-sandbox::Wildcard",
+  "canonical_refs": {
+   "surface": "artifacts/mockup-sandbox/src/App.tsx#mockup sandbox",
+   "boundary": "artifacts/mockup-sandbox/vite.config.ts#dev server",
+   "subsystem": "artifacts/mockup-sandbox",
+   "attack_class": "Wildcard"
+  },
+  "surface": "artifacts/mockup-sandbox/src/App.tsx#mockup sandbox",
+  "boundary": "artifacts/mockup-sandbox/vite.config.ts#dev server",
+  "subsystem": "artifacts/mockup-sandbox",
+  "attack_class": "Wildcard",
+  "starting_paths": [
+   "artifacts/mockup-sandbox/src/App.tsx",
+   "artifacts/mockup-sandbox/vite.config.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Wildcard",
+  "selected_companion_blocks": [],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_out_of_scope",
+  "attempts": [],
+  "wave": 1,
+  "status": "out_of_scope",
+  "agent_id": null,
+  "reviewed_paths": [],
+  "local_checks": [],
+  "result_fingerprints": [],
+  "unresolved": [
+   "Mockup sandbox is a dev-only component sandbox: a pnpm workspace package that is not built or deployed by artifacts/renova/vercel.json, has no API surface and no production route. Excluded from this run; a later full run may cover it."
+  ]
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2FApp.tsx%23routing::artifacts%2Frenova%2Fsrc%2FApp.tsx%23Router::artifacts%2Frenova::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/App.tsx#routing",
+   "boundary": "artifacts/renova/src/App.tsx#Router",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/renova/src/App.tsx#routing",
+  "boundary": "artifacts/renova/src/App.tsx#Router",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/renova/src/App.tsx",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#UI-redress and navigation attack classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/renova/src/App.tsx",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/renova/src/App.tsx",
+     "artifacts/renova/src/platform/LiveWorkspace.tsx"
+    ],
+    "invariant": "Routing exposes no unauthenticated workspace and no admin view without a session",
+    "method": "source",
+    "result": "Rejected: Prompt H claim: admin routes have no authentication (h-admin-routes-no-auth).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-admin-routes-no-auth"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fexperience%23user%20content%20rendering::artifacts%2Frenova%2Fsrc%2Fcomponents%2Fui%2Fchart.tsx%23ChartStyle::artifacts%2Frenova::Injection",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/experience#user content rendering",
+   "boundary": "artifacts/renova/src/components/ui/chart.tsx#ChartStyle",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Injection"
+  },
+  "surface": "artifacts/renova/src/experience#user content rendering",
+  "boundary": "artifacts/renova/src/components/ui/chart.tsx#ChartStyle",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Injection",
+  "starting_paths": [
+   "artifacts/renova/src/App.tsx",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/renova/src/components/ui/chart.tsx",
+   "artifacts/api-server/src/lib/email.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Injection",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#DOM and object-state attack classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/renova/src/App.tsx",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/renova/src/components/ui/chart.tsx",
+   "artifacts/api-server/src/lib/email.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/renova/src/App.tsx",
+     "artifacts/renova/src/platform/LiveWorkspace.tsx",
+     "artifacts/renova/src/components/ui/chart.tsx",
+     "artifacts/api-server/src/lib/email.ts"
+    ],
+    "invariant": "User content is rendered as React-escaped text; no user-controlled dangerouslySetInnerHTML exists",
+    "method": "source",
+    "result": "Rejected: Gist attack 1: stored XSS through user content (h-stored-xss-user-content).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-stored-xss-user-content"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fexperience%2FFeasibilityDashboard.tsx%23localStorage%20drafts::artifacts%2Frenova%2Fsrc%2Fexperience%2Ffeasibility-dashboard.ts%23STORAGE_KEY::artifacts%2Frenova::Feature%20abuse%20and%20data%20leakage",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/experience/FeasibilityDashboard.tsx#localStorage drafts",
+   "boundary": "artifacts/renova/src/experience/feasibility-dashboard.ts#STORAGE_KEY",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Feature abuse and data leakage"
+  },
+  "surface": "artifacts/renova/src/experience/FeasibilityDashboard.tsx#localStorage drafts",
+  "boundary": "artifacts/renova/src/experience/feasibility-dashboard.ts#STORAGE_KEY",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Feature abuse and data leakage",
+  "starting_paths": [
+   "artifacts/renova/src/experience/FeasibilityDashboard.tsx",
+   "artifacts/renova/src/experience/FeasibilityDocuments.tsx",
+   "artifacts/renova/src/experience/feasibility-dashboard.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Feature abuse and data leakage",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#Service-worker and browser-storage attack classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "covered",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/renova/src/experience/FeasibilityDashboard.tsx",
+   "artifacts/renova/src/experience/FeasibilityDocuments.tsx",
+   "artifacts/renova/src/experience/feasibility-dashboard.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/renova/src/experience/FeasibilityDashboard.tsx",
+     "artifacts/renova/src/experience/FeasibilityDocuments.tsx",
+     "artifacts/renova/src/experience/feasibility-dashboard.ts"
+    ],
+    "invariant": "Locally stored drafts contain no sensitive data without expiry and are cleared after a successful send",
+    "method": "source",
+    "result": "No finding. Hardening note (report only): drafts store society answers and contact details (PII) in localStorage with no expiry and are not cleared after a successful send.",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fexperience%2FGetStarted.tsx%23Phase%201%20pages::artifacts%2Frenova%2Fsrc%2Fexperience%2Fget-started.ts%23GET_STARTED_OPTIONS::artifacts%2Frenova::Obvious%20things",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/experience/GetStarted.tsx#Phase 1 pages",
+   "boundary": "artifacts/renova/src/experience/get-started.ts#GET_STARTED_OPTIONS",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Obvious things"
+  },
+  "surface": "artifacts/renova/src/experience/GetStarted.tsx#Phase 1 pages",
+  "boundary": "artifacts/renova/src/experience/get-started.ts#GET_STARTED_OPTIONS",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "artifacts/renova/src/experience/GetStarted.tsx",
+   "artifacts/renova/src/experience/get-started.ts",
+   "artifacts/renova/src/experience/FeasibilityCheck.tsx",
+   "artifacts/renova/src/experience/Header.tsx",
+   "artifacts/renova/src/experience/Home.tsx",
+   "artifacts/renova/src/experience/page-meta.ts",
+   "artifacts/renova/public/sitemap.xml"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#Cross-site information leak classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "covered",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/renova/src/experience/GetStarted.tsx",
+   "artifacts/renova/src/experience/get-started.ts",
+   "artifacts/renova/src/experience/FeasibilityCheck.tsx",
+   "artifacts/renova/src/experience/Header.tsx",
+   "artifacts/renova/src/experience/Home.tsx",
+   "artifacts/renova/src/experience/page-meta.ts",
+   "artifacts/renova/public/sitemap.xml"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/renova/src/experience/GetStarted.tsx",
+     "artifacts/renova/src/experience/get-started.ts",
+     "artifacts/renova/src/experience/FeasibilityCheck.tsx",
+     "artifacts/renova/src/experience/Header.tsx",
+     "artifacts/renova/src/experience/Home.tsx",
+     "artifacts/renova/src/experience/page-meta.ts",
+     "artifacts/renova/public/sitemap.xml"
+    ],
+    "invariant": "Get Started pages do not promise registration while it is closed and link the privacy policy and terms",
+    "method": "source",
+    "result": "No finding.",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fexperience%2FPrivacyRequestPage.tsx%23privacy%20request%20form::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23POST%20%2Fprivacy%2Frequests::artifacts%2Frenova::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/experience/PrivacyRequestPage.tsx#privacy request form",
+   "boundary": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/renova/src/experience/PrivacyRequestPage.tsx#privacy request form",
+  "boundary": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/renova/src/experience/PrivacyRequestPage.tsx",
+   "artifacts/renova/src/experience/privacy-request.ts",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Client-side attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/renova/src/experience/PrivacyRequestPage.tsx",
+   "artifacts/renova/src/experience/privacy-request.ts",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/renova/src/experience/PrivacyRequestPage.tsx",
+     "artifacts/renova/src/experience/privacy-request.ts",
+     "artifacts/api-server/src/routes/privacy.ts"
+    ],
+    "invariant": "The privacy-request page files a verified request and promises nothing about backups/logs",
+    "method": "source",
+    "result": "Confirmed (low): POST /privacy/requests reveals whether an email has an open privacy request of a given type (privacy-request-existence-oracle). Confirmed (low): Privacy status token is a 90-day bearer with no per-token attempt cap, and a single admin can bypass email-ownership proof (privacy-status-token-long-lived-no-attempt-cap).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "privacy-request-existence-oracle",
+   "privacy-status-token-long-lived-no-attempt-cap"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fplatform%2FLiveWorkspace.tsx%23auth%20flows::artifacts%2Frenova%2Fsrc%2Fplatform%2Fworkspace-api.ts%23workspaceApi::artifacts%2Frenova::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/platform/LiveWorkspace.tsx#auth flows",
+   "boundary": "artifacts/renova/src/platform/workspace-api.ts#workspaceApi",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/renova/src/platform/LiveWorkspace.tsx#auth flows",
+  "boundary": "artifacts/renova/src/platform/workspace-api.ts#workspaceApi",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/renova/src/platform/workspace-api.ts",
+   "artifacts/renova/src/experience/roles.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Core discipline",
+   "CLIENT-SIDE.md#UI-redress and navigation attack classes",
+   "CLIENT-SIDE.md#Universal moves",
+   "CLIENT-SIDE.md#Validation rules",
+   "WEB-PROTOCOL-AND-AUTH.md#Core discipline",
+   "WEB-PROTOCOL-AND-AUTH.md#Browser-session attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Universal moves",
+   "WEB-PROTOCOL-AND-AUTH.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/renova/src/platform/workspace-api.ts",
+   "artifacts/renova/src/experience/roles.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "artifacts/renova/src/platform/LiveWorkspace.tsx",
+     "artifacts/renova/src/platform/workspace-api.ts",
+     "artifacts/renova/src/experience/roles.ts"
+    ],
+    "invariant": "Workspace auth flows do not expose the database to the browser and enforce org isolation",
+    "method": "source",
+    "result": "Rejected: Gist attack 15: direct database access from the browser (h-direct-db-access-browser). Rejected: Gist attack 2: IDOR / cross-organisation access (h-idor-cross-org).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-direct-db-access-browser",
+   "h-idor-cross-org"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fplatform%2FLiveWorkspace.tsx%23delete%20my%20account::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23POST%20%2Fprivacy%2Frequests::artifacts%2Frenova::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/platform/LiveWorkspace.tsx#delete my account",
+   "boundary": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/renova/src/platform/LiveWorkspace.tsx#delete my account",
+  "boundary": "artifacts/api-server/src/routes/privacy.ts#POST /privacy/requests",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Client-side attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/renova/src/platform/LiveWorkspace.tsx",
+     "artifacts/api-server/src/routes/privacy.ts"
+    ],
+    "invariant": "Delete-my-account files a verified deletion request and deletes nothing itself",
+    "method": "source",
+    "result": "Confirmed (low): POST /privacy/requests reveals whether an email has an open privacy request of a given type (privacy-request-existence-oracle). Confirmed (low): Privacy status token is a 90-day bearer with no per-token attempt cap, and a single admin can bypass email-ownership proof (privacy-status-token-long-lived-no-attempt-cap).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "privacy-request-existence-oracle",
+   "privacy-status-token-long-lived-no-attempt-cap"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fsrc%2Fplatform%2Fprivacy-queue.ts%23admin%20privacy%20queue::artifacts%2Fapi-server%2Fsrc%2Froutes%2Fprivacy.ts%23GET%20%2Fadmin%2Fprivacy-requests::artifacts%2Frenova::Access%20control",
+  "canonical_refs": {
+   "surface": "artifacts/renova/src/platform/privacy-queue.ts#admin privacy queue",
+   "boundary": "artifacts/api-server/src/routes/privacy.ts#GET /admin/privacy-requests",
+   "subsystem": "artifacts/renova",
+   "attack_class": "Access control"
+  },
+  "surface": "artifacts/renova/src/platform/privacy-queue.ts#admin privacy queue",
+  "boundary": "artifacts/api-server/src/routes/privacy.ts#GET /admin/privacy-requests",
+  "subsystem": "artifacts/renova",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "artifacts/renova/src/platform/privacy-queue.ts",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLIENT-SIDE.md#Client-side attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "covered",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/renova/src/platform/privacy-queue.ts",
+   "artifacts/renova/src/platform/LiveWorkspace.tsx",
+   "artifacts/api-server/src/routes/privacy.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/renova/src/platform/privacy-queue.ts",
+     "artifacts/renova/src/platform/LiveWorkspace.tsx",
+     "artifacts/api-server/src/routes/privacy.ts"
+    ],
+    "invariant": "The admin privacy queue is ADMIN-only and renders only for ADMIN sessions",
+    "method": "source",
+    "result": "No finding. Admin privacy queue is ADMIN-only (route + UI nav + view gate); subject-visible history strips admin notes.",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "artifacts%2Frenova%2Fvercel.json%23rewrites%20and%20headers::artifacts%2Frenova%2Fvercel.json%23headers%20absent::repo::Obvious%20things",
+  "canonical_refs": {
+   "surface": "artifacts/renova/vercel.json#rewrites and headers",
+   "boundary": "artifacts/renova/vercel.json#headers absent",
+   "subsystem": "repo",
+   "attack_class": "Obvious things"
+  },
+  "surface": "artifacts/renova/vercel.json#rewrites and headers",
+  "boundary": "artifacts/renova/vercel.json#headers absent",
+  "subsystem": "repo",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "artifacts/renova/vercel.json",
+   "artifacts/renova/vite.config.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "CLOUD-AND-DEPLOYMENT.md#Core discipline",
+   "CLOUD-AND-DEPLOYMENT.md#Ingress, network, and control-plane attack classes",
+   "CLOUD-AND-DEPLOYMENT.md#Universal moves",
+   "CLOUD-AND-DEPLOYMENT.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_changed_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "artifacts/renova/vercel.json",
+   "artifacts/renova/vite.config.ts",
+   "artifacts/api-server/src/renova-app.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "artifacts/renova/vercel.json",
+     "artifacts/renova/vite.config.ts",
+     "artifacts/api-server/src/renova-app.ts"
+    ],
+    "invariant": "Rewrites point at the deployed API and security headers are set on the site",
+    "method": "source",
+    "result": "Needs validation: API process model is unknown: it bounds the blast radius of the body-parser crash (and any future process crash) (api-process-model-unknown). Rejected: No security headers on either side: no CSP, HSTS, X-Frame-Options, X-Content-Type-Options or Referrer-Policy (missing-security-headers). Needs validation: A Replit autoscale deployment is configured (.replit) but it is unknown whether it is live and what it serves (replit-deployment-live-unknown).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "api-process-model-unknown",
+   "missing-security-headers",
+   "replit-deployment-live-unknown"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "lib%2Fdb%2Fscripts%2Fprovision-first-admin.mjs%23first%20admin%20provisioning::lib%2Fdb%2Fsrc%2Fschema%2Findex.ts%23users%20role%20ADMIN::lib%2Fdb::Access%20control",
+  "canonical_refs": {
+   "surface": "lib/db/scripts/provision-first-admin.mjs#first admin provisioning",
+   "boundary": "lib/db/src/schema/index.ts#users role ADMIN",
+   "subsystem": "lib/db",
+   "attack_class": "Access control"
+  },
+  "surface": "lib/db/scripts/provision-first-admin.mjs#first admin provisioning",
+  "boundary": "lib/db/src/schema/index.ts#users role ADMIN",
+  "subsystem": "lib/db",
+  "attack_class": "Access control",
+  "starting_paths": [
+   "lib/db/scripts/provision-first-admin.mjs",
+   "lib/db/scripts/provision-first-admin.test.mjs",
+   "lib/db/src/schema/index.ts"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Access control",
+  "selected_companion_blocks": [
+   "CLOUD-AND-DEPLOYMENT.md#Configuration and secret lifecycle attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Data isolation attack classes",
+   "WEB-PROTOCOL-AND-AUTH.md#Authentication attack classes"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "new",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "lib/db/scripts/provision-first-admin.mjs",
+   "lib/db/scripts/provision-first-admin.test.mjs",
+   "lib/db/src/schema/index.ts"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "lib/db/scripts/provision-first-admin.mjs",
+     "lib/db/scripts/provision-first-admin.test.mjs",
+     "lib/db/src/schema/index.ts"
+    ],
+    "invariant": "The first-admin CLI provisions at most one admin and refuses production without an explicit target",
+    "method": "source",
+    "result": "Needs validation: First-admin provisioning path exists (CLI) but no admin is named and it has not been run in production (first-admin-provisioning-missing).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "first-admin-provisioning-missing"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "lib%2Fdb%2Fsrc%2Fschema%2Findex.ts%23users%20and%20auth%20tables::lib%2Fdb%2Fdrizzle%2F0000-0008%23migrations::lib%2Fdb::Business%20logic",
+  "canonical_refs": {
+   "surface": "lib/db/src/schema/index.ts#users and auth tables",
+   "boundary": "lib/db/drizzle/0000-0008#migrations",
+   "subsystem": "lib/db",
+   "attack_class": "Business logic"
+  },
+  "surface": "lib/db/src/schema/index.ts#users and auth tables",
+  "boundary": "lib/db/drizzle/0000-0008#migrations",
+  "subsystem": "lib/db",
+  "attack_class": "Business logic",
+  "starting_paths": [
+   "lib/db/src/schema/index.ts",
+   "lib/db/drizzle/meta/_journal.json",
+   "docs/migration-reconciliation.md"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Business logic",
+  "selected_companion_blocks": [
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Core discipline",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Export, backup, restore, and migration attack classes",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Universal moves",
+   "DATA-ISOLATION-AND-LIFECYCLE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_covered_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-b",
+  "reviewed_paths": [
+   "lib/db/src/schema/index.ts",
+   "lib/db/drizzle/meta/_journal.json",
+   "docs/migration-reconciliation.md"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-b",
+    "reviewed_paths": [
+     "lib/db/src/schema/index.ts",
+     "lib/db/drizzle/meta/_journal.json",
+     "docs/migration-reconciliation.md"
+    ],
+    "invariant": "User and auth tables enforce uniqueness and credential hygiene at the schema level",
+    "method": "source",
+    "result": "Rejected: Prompt H claim: passwords are stored in plain text (h-passwords-plaintext).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "h-passwords-plaintext"
+  ],
+  "unresolved": []
+ },
+ {
+  "coverage_id": "pnpm-lock.yaml%23dependency%20tree::pnpm-workspace.yaml%23minimumReleaseAge::repo::Obvious%20things",
+  "canonical_refs": {
+   "surface": "pnpm-lock.yaml#dependency tree",
+   "boundary": "pnpm-workspace.yaml#minimumReleaseAge",
+   "subsystem": "repo",
+   "attack_class": "Obvious things"
+  },
+  "surface": "pnpm-lock.yaml#dependency tree",
+  "boundary": "pnpm-workspace.yaml#minimumReleaseAge",
+  "subsystem": "repo",
+  "attack_class": "Obvious things",
+  "starting_paths": [
+   "pnpm-lock.yaml",
+   "pnpm-workspace.yaml",
+   "artifacts/api-server/package.json",
+   "artifacts/renova/package.json"
+  ],
+  "ordinary_attack_class_block": "ATTACK-CLASSES.md#Obvious things",
+  "selected_companion_blocks": [
+   "SUPPLY-CHAIN-AND-RELEASE.md#Core discipline",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Dependency and build-input attack classes",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Universal moves",
+   "SUPPLY-CHAIN-AND-RELEASE.md#Validation rules"
+  ],
+  "excluded_blocks": [
+   {
+    "block": "MEMORY-SAFETY-AND-BINARY.md#Bounds, integer, and representation attack classes",
+    "reason": "TypeScript/JavaScript target; no native code, binary parsers, FFI, or kernel interfaces."
+   },
+   {
+    "block": "AI-AND-LLM.md#Context, retrieval, and memory attack classes",
+    "reason": "No AI/LLM features, model calls, tools, or MCP servers/clients in the target."
+   },
+   {
+    "block": "DESKTOP-MOBILE-AND-LOCAL-IPC.md#Local IPC and exported-component attack classes",
+    "reason": "Browser + HTTP server target; no native app, deep links, webview bridges, or local IPC."
+   },
+   {
+    "block": "PROTOCOLS-RPC-AND-MESSAGING.md#Broker and queue isolation attack classes",
+    "reason": "No gRPC, message brokers, queues, or pub/sub in the target; the only webhook is plain HTTPS."
+   }
+  ],
+  "prior_status": "prior_confirmed_same_source",
+  "attempts": [],
+  "wave": 1,
+  "status": "candidate",
+  "agent_id": "hunter-a",
+  "reviewed_paths": [
+   "pnpm-lock.yaml",
+   "pnpm-workspace.yaml",
+   "artifacts/api-server/package.json",
+   "artifacts/renova/package.json"
+  ],
+  "local_checks": [
+   {
+    "agent_id": "hunter-a",
+    "reviewed_paths": [
+     "pnpm-lock.yaml",
+     "pnpm-workspace.yaml",
+     "artifacts/api-server/package.json",
+     "artifacts/renova/package.json"
+    ],
+    "invariant": "Pinned dependencies contain no known exploitable CVE that the app's configuration exposes",
+    "method": "source",
+    "result": "Confirmed (medium): body-parser 2.3.0 (CVE-2026-111181): one unauthenticated request crashes the API process (body-parser-cve-2026-111181-dos). Needs validation: Production Node.js version vs CVE-2026-111497 (Node.js Brotli, critical 9.2, CISA KEV): runtime version is unknown (node-brotli-cve-2026-111497-runtime).",
+    "artifact": null
+   }
+  ],
+  "result_fingerprints": [
+   "body-parser-cve-2026-111181-dos",
+   "node-brotli-cve-2026-111497-runtime"
+  ],
+  "unresolved": []
+ }
+]
