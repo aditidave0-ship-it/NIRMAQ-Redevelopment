@@ -17,12 +17,18 @@ import {
   authTokens,
   enquiries,
   feasibilityDocuments,
+  privacyConsentEvents,
   privacyRequestEvents,
   privacyRequests,
   privacyRetentionPolicies,
   requireDb,
 } from "@workspace/db";
 import { readSession, requireAuth, requireRole } from "../lib/session";
+import {
+  assertConsentPurpose,
+  consentWithdrawalEvent,
+  type ConsentPurpose,
+} from "../lib/consent-policy";
 import {
   enforceAuthRateLimit,
   authRateLimitSubject,
@@ -78,8 +84,23 @@ const privacyVerifySchema = z.object({
 });
 const privacyStatusQuerySchema = z.object({
   // Optional here on purpose: a missing token is an authentication failure
-  // (401), not a validation failure (400).
+  // (401), not a validation failure (400). The query-param form is a
+  // DEPRECATED fallback (Prompt J Run 2, B7 — tokens do not belong in
+  // URLs: they land in logs and history). Clients should send the token
+  // in the x-privacy-status-token header instead; the header wins when
+  // both are present.
   token: z.string().min(32).max(256).optional(),
+});
+const consentWithdrawSchema = z.object({
+  subjectType: z.enum(["ENQUIRY", "ACCOUNT"]),
+  subjectId: z.string().uuid(),
+  purpose: z.string().trim().min(1).max(80).optional(),
+  reason: z.string().trim().min(2).max(500).optional(),
+});
+const adminConsentEventsQuerySchema = z.object({
+  action: z.enum(["GIVEN", "WITHDRAWN"]).optional(),
+  subjectType: z.enum(["ENQUIRY", "ACCOUNT"]).optional(),
+  search: z.string().trim().min(1).max(160).optional(),
 });
 const adminPrivacyRequestQuerySchema = z.object({
   status: z.enum(PRIVACY_REQUEST_STATUSES).optional(),
@@ -108,8 +129,13 @@ const adminPrivacyRequestUpdateSchema = z
 const adminPrivacyNoteSchema = z.object({
   note: z.string().trim().min(2).max(2000),
 });
+// Prompt J Run 2, B7 — dual control (see the /verify route below). A
+// verification needs TWO admins: the first requests it (confirm omitted
+// or false), a DIFFERENT admin confirms it (confirm: true). A single
+// free-text note no longer verifies anything on its own.
 const adminPrivacyVerifySchema = z.object({
   note: z.string().trim().min(2).max(2000),
+  confirm: z.boolean().optional(),
 });
 const retentionPolicyCreateSchema = z.object({
   dataCategory: z.enum(RETENTION_CATEGORIES),
@@ -159,6 +185,51 @@ async function rateLimitPrivacyRequest(
 
 type PrivacyRequestRow = typeof privacyRequests.$inferSelect;
 type PrivacyRequestEventRow = typeof privacyRequestEvents.$inferSelect;
+
+// Prompt J Run 2, B7 — effective status-token expiry. The stored expiry
+// is capped at 7 days from verification, so tokens issued under the old
+// 90-day TTL stop working 7 days after verification instead of 90. The
+// stored expiry still applies when it is sooner (it is, for every token
+// issued after this change).
+function statusTokenEffectiveExpiry(row: PrivacyRequestRow): Date | null {
+  if (!row.statusTokenExpiresAt) return null;
+  if (!row.verificationUsedAt) return row.statusTokenExpiresAt;
+  const capped = new Date(
+    row.verificationUsedAt.getTime() + PRIVACY_STATUS_TOKEN_TTL_MS,
+  );
+  return capped.getTime() < row.statusTokenExpiresAt.getTime()
+    ? capped
+    : row.statusTokenExpiresAt;
+}
+
+// Prompt J Run 2, B7 — privacy-specific rate limit for status reads.
+// Per IP (10x the per-token policy, same pattern as the other privacy
+// limiters) AND per presented token: the subject is a hash of the token's
+// hash, so no token value ever lands in the rate-limit table. The window
+// is the token TTL (7 days), so the per-token bucket is effectively a
+// lifetime attempt cap — a successful read rotates the token, which
+// starts a fresh bucket under the new token.
+async function rateLimitPrivacyStatus(
+  database: ReturnType<typeof requireDb>,
+  request: { ip?: string },
+  token: string | undefined,
+) {
+  const policy = AUTH_RATE_LIMIT_POLICIES["PRIVACY_STATUS"];
+  await enforceAuthRateLimit(
+    database,
+    "PRIVACY_STATUS",
+    authRateLimitSubject(request.ip || "unknown", "*"),
+    { ...policy, limit: policy.limit * 10 },
+  );
+  if (token) {
+    await enforceAuthRateLimit(
+      database,
+      "PRIVACY_STATUS",
+      authRateLimitSubject("privacy-status-token", hashPrivacyToken(token)),
+      policy,
+    );
+  }
+}
 
 function publicRequestView(row: PrivacyRequestRow) {
   return {
@@ -361,10 +432,31 @@ router.post("/privacy/requests", async (request, response, next) => {
         .orderBy(desc(privacyRequests.createdAt))
         .limit(1);
       if (existing) {
-        // Duplicate protection: one open request per email + type. A pending
-        // identity check gets a fresh verification token instead of a
-        // second row; any other open request is returned as-is.
-        if (existing.status === "IDENTITY_PENDING") {
+        // Prompt J Run 2, C2 — duplicate protection: one open request per
+        // email + type, answered NEUTRALLY. An unauthenticated probe must
+        // not learn whether an open request exists, what its status is, or
+        // anything about the victim's verification token:
+        //   * the response is the same shape (and the same
+        //     IDENTITY_PENDING wording) as a fresh submission;
+        //   * a live verification token is NEVER rotated and no email is
+        //     re-sent — re-submitting used to rotate the victim's token
+        //     and invalidate the code in their inbox.
+        // Two narrow exceptions, both owner-side, not prober-side:
+        //   * the authenticated owner (selfRequest) may see their own
+        //     real status, and may refresh their own token;
+        //   * an already-EXPIRED token may be refreshed — the old token
+        //     is dead, so the victim loses nothing, and a legitimate
+        //     requester who lost the email is not locked out forever.
+        //   * the requester's own email is the destination either way;
+        //     no new information reaches the prober.
+        const tokenExpired =
+          !existing.verificationTokenHash ||
+          !existing.verificationExpiresAt ||
+          existing.verificationExpiresAt.getTime() <= Date.now();
+        if (
+          existing.status === "IDENTITY_PENDING" &&
+          (selfRequest || tokenExpired)
+        ) {
           const issued = issuePrivacyToken(PRIVACY_VERIFICATION_TTL_MS);
           const [refreshed] = await tx
             .update(privacyRequests)
@@ -381,15 +473,28 @@ router.post("/privacy/requests", async (request, response, next) => {
             requestId: existing.id,
             actorType: "SYSTEM",
             action: "VERIFICATION_SENT",
-            metadata: { reason: "duplicate-submission" },
+            metadata: {
+              reason: selfRequest
+                ? "owner-resubmission"
+                : "duplicate-submission-expired-token",
+            },
           });
           return {
             request: refreshed,
             verificationToken: issued.token,
             resend: true,
+            duplicate: false,
+            self: selfRequest,
           };
         }
-        return { request: existing, verificationToken: null, resend: false };
+        return {
+          request: existing,
+          verificationToken: null,
+          resend: false,
+          // Neutral duplicate: no rotation, no email, no status leak.
+          duplicate: true,
+          self: selfRequest,
+        };
       }
 
       const reference = privacyReference();
@@ -419,7 +524,13 @@ router.post("/privacy/requests", async (request, response, next) => {
           action: "VERIFIED",
           metadata: { method: "session" },
         });
-        return { request: created, verificationToken: null, resend: false };
+        return {
+          request: created,
+          verificationToken: null,
+          resend: false,
+          duplicate: false,
+          self: true,
+        };
       }
 
       const issued = issuePrivacyToken(PRIVACY_VERIFICATION_TTL_MS);
@@ -452,6 +563,8 @@ router.post("/privacy/requests", async (request, response, next) => {
         request: created,
         verificationToken: issued.token,
         resend: false,
+        duplicate: false,
+        self: false,
       };
     });
 
@@ -461,6 +574,18 @@ router.post("/privacy/requests", async (request, response, next) => {
         result.request.reference,
         result.verificationToken,
       );
+    }
+    // C2: a duplicate from anyone but the authenticated owner gets the
+    // neutral fresh-submission wording — never the request's real status.
+    // The reference is the request's own (the requester already holds it
+    // from their first submission); the status is always IDENTITY_PENDING
+    // here, whether the open request is pending, submitted or in review.
+    if (result.duplicate && !result.self) {
+      return response.status(202).json({
+        reference: result.request.reference,
+        status: "IDENTITY_PENDING",
+        message: "Check your email to verify this request",
+      });
     }
     return response.status(202).json({
       reference: result.request.reference,
@@ -601,7 +726,19 @@ router.get(
     try {
       const reference = z.string().min(1).max(40).parse(request.params.reference);
       const query = privacyStatusQuerySchema.parse(request.query);
+      // B7: the token travels in the x-privacy-status-token header by
+      // preference. The ?token= query form still works as a deprecated
+      // fallback (the frontend's privacy page still links that way until
+      // its Phase 2 follow-up) — but every successful read ROTATES the
+      // token, so a token copied out of a URL or log entry goes stale
+      // after its next legitimate use.
+      const headerToken = request.headers["x-privacy-status-token"];
+      const token =
+        (typeof headerToken === "string" && headerToken.length > 0
+          ? headerToken
+          : undefined) ?? query.token;
       const database = requireDb();
+      await rateLimitPrivacyStatus(database, request, token);
       const [row] = await database
         .select()
         .from(privacyRequests)
@@ -610,16 +747,30 @@ router.get(
       if (!row)
         return response.status(404).json({ error: "Privacy request not found" });
       const now = new Date();
+      const effectiveExpiry = statusTokenEffectiveExpiry(row);
       if (
-        !query.token ||
+        !token ||
         !row.statusTokenHash ||
-        !row.statusTokenExpiresAt ||
-        row.statusTokenExpiresAt.getTime() <= now.getTime() ||
-        !verifyPrivacyTokenHash(query.token, row.statusTokenHash)
+        !effectiveExpiry ||
+        effectiveExpiry.getTime() <= now.getTime() ||
+        !verifyPrivacyTokenHash(token, row.statusTokenHash)
       )
         return response
           .status(401)
           .json({ error: "A valid status token is required" });
+      // B7: rotate on use. The token just presented is replaced in the
+      // same transaction as the read, and the fresh token is returned —
+      // the caller must store it for the next check. A leaked or
+      // replayed old token is a 401 from here on.
+      const rotated = issuePrivacyToken(PRIVACY_STATUS_TOKEN_TTL_MS, now);
+      await database
+        .update(privacyRequests)
+        .set({
+          statusTokenHash: rotated.tokenHash,
+          statusTokenExpiresAt: rotated.expiresAt,
+          updatedAt: now,
+        })
+        .where(eq(privacyRequests.id, row.id));
       const history = await database
         .select()
         .from(privacyRequestEvents)
@@ -630,6 +781,9 @@ router.get(
         history: history
           .filter((event) => SUBJECT_VISIBLE_ACTIONS.has(event.action))
           .map(subjectEventView),
+        // The rotated token: store this and use it (in the header) next
+        // time. The token just used no longer works.
+        statusToken: rotated.token,
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -663,6 +817,165 @@ router.get(
         .orderBy(desc(privacyRequests.createdAt))
         .limit(100);
       return response.json({ requests: rows.map(publicRequestView) });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Authenticated: withdraw my own consent (Prompt J Run 2, F7)
+// ---------------------------------------------------------------------------
+// A withdrawal appends a WITHDRAWN event to the append-only ledger and
+// nothing else: it never deletes the enquiry, the earlier GIVEN event, or
+// the account. Erasure stays on K's deletion-request path (Option A: a
+// verified DELETION privacy request to the admin queue, team review, legal
+// hold documented). Withdrawing consent is not a deletion request, and
+// must never be treated as one — if the subject also wants erasure, they
+// file a DELETION request (POST /privacy/requests).
+router.post(
+  "/privacy/consent/withdraw",
+  requireAuth(),
+  async (request, response, next) => {
+    try {
+      const input = consentWithdrawSchema.parse(request.body);
+      const purpose = input.purpose ?? "ENQUIRY_RESPONSE";
+      assertConsentPurpose(purpose);
+      const database = requireDb();
+      const email = request.auth!.email.toLowerCase();
+      const withdrawn = await database.transaction(async (tx) => {
+        let subjectEmail = email;
+        if (input.subjectType === "ENQUIRY") {
+          const [enquiry] = await tx
+            .select({ id: enquiries.id, email: enquiries.email })
+            .from(enquiries)
+            .where(eq(enquiries.id, input.subjectId))
+            .limit(1);
+          // 404 either way: an authenticated user must not learn whether
+          // another subject's enquiry id exists.
+          if (!enquiry || enquiry.email.toLowerCase() !== email)
+            return { outcome: "NOT_FOUND" as const };
+          subjectEmail = enquiry.email.toLowerCase();
+        } else {
+          // ACCOUNT consent belongs to the caller and nobody else.
+          if (input.subjectId !== request.auth!.userId)
+            return { outcome: "FORBIDDEN" as const };
+        }
+        const [latest] = await tx
+          .select()
+          .from(privacyConsentEvents)
+          .where(
+            and(
+              eq(privacyConsentEvents.subjectType, input.subjectType),
+              eq(privacyConsentEvents.subjectId, input.subjectId),
+              eq(privacyConsentEvents.purpose, purpose),
+            ),
+          )
+          .orderBy(desc(privacyConsentEvents.createdAt))
+          .limit(1);
+        if (!latest) return { outcome: "NO_CONSENT" as const };
+        if (latest.action === "WITHDRAWN")
+          return { outcome: "ALREADY_WITHDRAWN" as const };
+        const [event] = await tx
+          .insert(privacyConsentEvents)
+          .values(
+            consentWithdrawalEvent({
+              subjectType: input.subjectType,
+              subjectId: input.subjectId,
+              email: subjectEmail,
+              purpose: purpose as ConsentPurpose,
+              reason: input.reason,
+            }),
+          )
+          .returning();
+        await recordAudit(tx, {
+          actorUserId: request.auth!.userId,
+          action: "PRIVACY_CONSENT_WITHDRAWN",
+          entityId: event.id,
+          metadata: {
+            subjectType: input.subjectType,
+            subjectId: input.subjectId,
+            purpose,
+          },
+        });
+        return { outcome: "WITHDRAWN" as const, event };
+      });
+      if (withdrawn.outcome === "NOT_FOUND")
+        return response.status(404).json({ error: "Enquiry not found" });
+      if (withdrawn.outcome === "FORBIDDEN")
+        return response
+          .status(403)
+          .json({ error: "You can only withdraw your own consent" });
+      if (withdrawn.outcome === "NO_CONSENT")
+        return response.status(409).json({
+          error: "No consent on record for this subject and purpose",
+        });
+      if (withdrawn.outcome === "ALREADY_WITHDRAWN")
+        return response
+          .status(409)
+          .json({ error: "Consent has already been withdrawn" });
+      return response.status(201).json({
+        event: {
+          id: withdrawn.event.id,
+          subjectType: withdrawn.event.subjectType,
+          subjectId: withdrawn.event.subjectId,
+          purpose: withdrawn.event.purpose,
+          action: withdrawn.event.action,
+          createdAt: withdrawn.event.createdAt,
+        },
+        message:
+          "Consent withdrawn. Nothing was deleted: if you also want your data erased, file a deletion request and the team will review it.",
+      });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+// Authenticated: my own consent history (GIVEN and WITHDRAWN events).
+router.get(
+  "/privacy/consent/me",
+  requireAuth(),
+  async (request, response, next) => {
+    try {
+      const database = requireDb();
+      const email = request.auth!.email.toLowerCase();
+      const rows = await database
+        .select()
+        .from(privacyConsentEvents)
+        .where(
+          or(
+            eq(privacyConsentEvents.email, email),
+            and(
+              eq(privacyConsentEvents.subjectType, "ACCOUNT"),
+              eq(privacyConsentEvents.subjectId, request.auth!.userId),
+            ),
+          ),
+        )
+        .orderBy(desc(privacyConsentEvents.createdAt))
+        .limit(100);
+      return response.json({
+        consentEvents: rows.map((event) => ({
+          id: event.id,
+          subjectType: event.subjectType,
+          subjectId: event.subjectId,
+          purpose: event.purpose,
+          version: event.consentVersion,
+          action: event.action,
+          actor: event.actor,
+          createdAt: event.createdAt,
+        })),
+      });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
         return response.status(503).json({
@@ -737,6 +1050,59 @@ router.get(
       return response.json({
         request: adminRequestView(row),
         history: history.map(adminEventView),
+      });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+// Admin: consent ledger view — the queue where WITHDRAWN events surface
+// (F7). An admin sees every withdrawal (who, what subject, when) and
+// handles it from here: stop using that consent, and if the subject also
+// wants erasure, point them at (or file for them) a DELETION privacy
+// request — a withdrawal itself never deletes anything.
+router.get(
+  "/admin/consent-events",
+  requireAuth(),
+  requireRole("ADMIN"),
+  async (request, response, next) => {
+    try {
+      const query = adminConsentEventsQuerySchema.parse(request.query);
+      const database = requireDb();
+      const filters = [];
+      if (query.action)
+        filters.push(eq(privacyConsentEvents.action, query.action));
+      if (query.subjectType)
+        filters.push(eq(privacyConsentEvents.subjectType, query.subjectType));
+      if (query.search) {
+        const pattern = `%${query.search.replace(/[\\%_]/g, "\\$&")}%`;
+        filters.push(ilike(privacyConsentEvents.email, pattern));
+      }
+      const rows = await database
+        .select()
+        .from(privacyConsentEvents)
+        .where(filters.length ? and(...filters) : undefined)
+        .orderBy(desc(privacyConsentEvents.createdAt))
+        .limit(250);
+      return response.json({
+        consentEvents: rows.map((event) => ({
+          id: event.id,
+          subjectType: event.subjectType,
+          subjectId: event.subjectId,
+          email: event.email,
+          purpose: event.purpose,
+          version: event.consentVersion,
+          action: event.action,
+          actor: event.actor,
+          metadata: event.metadata,
+          createdAt: event.createdAt,
+        })),
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -927,6 +1293,20 @@ router.post(
 // be delivered (email is blocked in production until a sender domain is
 // approved). The Admin must record HOW identity was verified; the note is
 // part of the audit trail.
+//
+// Prompt J Run 2, B7 — DUAL CONTROL: a single admin with a free-text note
+// used to be able to mark any IDENTITY_PENDING request verified, bypassing
+// the email-ownership proof entirely. That no longer works. Verification
+// now takes two different admins:
+//   1. Admin A calls this endpoint WITHOUT confirm (or confirm: false):
+//      a VERIFY_REQUESTED event is recorded and the call answers 202
+//      VERIFY_PENDING. Nothing is verified yet.
+//   2. A DIFFERENT admin B calls it WITH confirm: true and their own
+//      note: only then is the request verified, with both admins named
+//      in the event and audit metadata.
+// A confirm with no pending request, or a confirm by the same admin who
+// requested it, is a 409. The out-of-band step itself is still documented
+// by the two notes, and both are in the event log.
 router.post(
   "/admin/privacy-requests/:id/verify",
   requireAuth(),
@@ -936,7 +1316,7 @@ router.post(
       const requestId = z.string().uuid().parse(request.params.id);
       const input = adminPrivacyVerifySchema.parse(request.body);
       const database = requireDb();
-      const verified = await database.transaction(async (tx) => {
+      const outcome = await database.transaction(async (tx) => {
         const [row] = await tx
           .select()
           .from(privacyRequests)
@@ -946,6 +1326,45 @@ router.post(
         if (!row) return { outcome: "NOT_FOUND" as const };
         if (row.status !== "IDENTITY_PENDING")
           return { outcome: "ALREADY_VERIFIED" as const };
+        if (input.confirm !== true) {
+          const event = await recordRequestEvent(tx, {
+            requestId,
+            actorUserId: request.auth!.userId,
+            actorType: "ADMIN",
+            action: "VERIFY_REQUESTED",
+            note: input.note,
+            metadata: { method: "out-of-band", step: "request" },
+          });
+          await recordAudit(tx, {
+            actorUserId: request.auth!.userId,
+            action: "PRIVACY_REQUEST_VERIFY_REQUESTED",
+            entityId: requestId,
+            metadata: { method: "out-of-band", note: input.note },
+          });
+          return {
+            outcome: "VERIFY_PENDING" as const,
+            eventId: event?.id,
+            requestedBy: request.auth!.userId,
+          };
+        }
+        // Confirmation step: a pending request from a DIFFERENT admin
+        // must be on the log. The latest VERIFY_REQUESTED event decides;
+        // a newer request supersedes an older one.
+        const [pending] = await tx
+          .select()
+          .from(privacyRequestEvents)
+          .where(
+            and(
+              eq(privacyRequestEvents.requestId, requestId),
+              eq(privacyRequestEvents.action, "VERIFY_REQUESTED"),
+            ),
+          )
+          .orderBy(desc(privacyRequestEvents.createdAt))
+          .limit(1);
+        if (!pending)
+          return { outcome: "NO_PENDING_REQUEST" as const };
+        if (pending.actorUserId === request.auth!.userId)
+          return { outcome: "SAME_ADMIN" as const };
         const now = new Date();
         const statusToken = issuePrivacyToken(PRIVACY_STATUS_TOKEN_TTL_MS, now);
         const [updated] = await tx
@@ -965,13 +1384,24 @@ router.post(
           actorType: "ADMIN",
           action: "VERIFIED",
           note: input.note,
-          metadata: { method: "out-of-band" },
+          metadata: {
+            method: "out-of-band",
+            dualControl: true,
+            requestedBy: pending.actorUserId,
+            confirmedBy: request.auth!.userId,
+          },
         });
         await recordAudit(tx, {
           actorUserId: request.auth!.userId,
           action: "PRIVACY_REQUEST_VERIFIED",
           entityId: requestId,
-          metadata: { method: "out-of-band", note: input.note },
+          metadata: {
+            method: "out-of-band",
+            dualControl: true,
+            requestedBy: pending.actorUserId,
+            confirmedBy: request.auth!.userId,
+            note: input.note,
+          },
         });
         return {
           outcome: "VERIFIED" as const,
@@ -979,16 +1409,33 @@ router.post(
           statusToken: statusToken.token,
         };
       });
-      if (verified.outcome === "NOT_FOUND")
+      if (outcome.outcome === "NOT_FOUND")
         return response.status(404).json({ error: "Privacy request not found" });
-      if (verified.outcome === "ALREADY_VERIFIED")
+      if (outcome.outcome === "ALREADY_VERIFIED")
         return response
           .status(409)
           .json({ error: "This request has already been verified" });
+      if (outcome.outcome === "VERIFY_PENDING")
+        return response.status(202).json({
+          status: "VERIFY_PENDING",
+          requestedBy: outcome.requestedBy,
+          message:
+            "Verification requested. A second, different admin must confirm it before the request is verified.",
+        });
+      if (outcome.outcome === "NO_PENDING_REQUEST")
+        return response.status(409).json({
+          error:
+            "No pending verification request: a different admin must request verification first.",
+        });
+      if (outcome.outcome === "SAME_ADMIN")
+        return response.status(409).json({
+          error:
+            "The admin who requested verification cannot confirm it — a second admin must confirm.",
+        });
       return response.json({
-        reference: verified.request.reference,
-        status: verified.request.status,
-        statusToken: verified.statusToken,
+        reference: outcome.request.reference,
+        status: outcome.request.status,
+        statusToken: outcome.statusToken,
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))

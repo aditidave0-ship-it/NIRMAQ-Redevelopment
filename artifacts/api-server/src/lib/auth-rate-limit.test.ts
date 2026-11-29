@@ -49,6 +49,12 @@ test("Prompt L policies: standard tier and feasibility quotas", () => {
     limit: 5,
     windowMs: 60 * 60 * 1000,
   });
+  // Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change is
+  // a credential check with the same per-account failure budget as LOGIN.
+  assert.deepEqual(AUTH_RATE_LIMIT_POLICIES.CHANGE_PASSWORD, {
+    limit: 10,
+    windowMs: 15 * 60 * 1000,
+  });
   // Every new action name fits the authRateLimits.action column (varchar 48).
   for (const action of [
     "STANDARD_REQUEST",
@@ -56,6 +62,7 @@ test("Prompt L policies: standard tier and feasibility quotas", () => {
     "FEASIBILITY_CREATE",
     "FEASIBILITY_DOCUMENT",
     "RESET_PASSWORD",
+    "CHANGE_PASSWORD",
   ] as const)
     assert.ok(action.length <= 48, action);
 });

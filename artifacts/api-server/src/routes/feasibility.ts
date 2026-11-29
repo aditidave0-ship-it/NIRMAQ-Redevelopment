@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import express, { Router, type IRouter } from "express";
 import { get, put } from "@vercel/blob";
 import { z } from "@workspace/api-zod";
-import { and, asc, count, desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import {
   authRateLimitSubject,
   enforceAuthRateLimit,
@@ -28,9 +28,13 @@ import {
   canSocietyEditFeasibility,
   documentContentMatchesType,
   FEASIBILITY_STATUSES,
+  MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY,
   requiresMissingInformation,
+  STALE_FEASIBILITY_DRAFT_DAYS,
   type FeasibilityStatus,
 } from "../lib/feasibility-policy";
+import { closeStaleDraftFeasibilityRequests } from "../lib/feasibility-maintenance";
+import { parseListPagination } from "../lib/pagination";
 
 const router: IRouter = Router();
 const optionalText = (max: number) =>
@@ -151,12 +155,51 @@ async function rateLimitFeasibilityCreate(
 // Prompt L, Task 3 (F6, document half) — the hard cap on documents per
 // feasibility request. The number is the FEASIBILITY_DOCUMENT policy limit
 // (20), so the burst bucket and the cap always agree: the bucket bounds
-// uploads per day, the count check is the cap. A rate bucket is a rate, not
-// a cap — without the count query, 20 uploads a day forever would still
-// accumulate. Counts AVAILABLE documents only; removed documents do not
-// consume the cap.
+// uploads per day, the reservation below is the cap. A rate bucket is a
+// rate, not a cap — without the count, 20 uploads a day forever would
+// still accumulate. Counts AVAILABLE documents only; removed documents do
+// not consume the cap.
 const FEASIBILITY_DOCUMENT_CAP =
   AUTH_RATE_LIMIT_POLICIES.FEASIBILITY_DOCUMENT.limit;
+
+// Prompt J Run 2 follow-up, Task 3 (C1) — the 20-document cap was
+// raceable (TOCTOU): the old code counted AVAILABLE documents on a
+// non-transactional connection, then put() the Blob, then inserted the
+// row, so N concurrent uploads all saw the same count and all inserted.
+// The fix reserves a slot atomically instead of counting then inserting:
+//
+//   reserve (transaction) -> Blob put() -> finalise
+//     1. Lock the feasibility-request row FOR UPDATE. That serializes
+//        reservations for this request (on real Postgres the second
+//        transaction waits on the row lock; the PGlite suite serializes
+//        transactions the same way) — the count below can no longer be
+//        read by two uploads at once.
+//     2. Drop PENDING_UPLOAD placeholders older than the TTL (see below),
+//        re-count AVAILABLE + PENDING_UPLOAD rows, refuse (429) at the
+//        cap, and insert a PENDING_UPLOAD placeholder row holding the
+//        slot. The placeholder is the reservation: it is counted, so the
+//        next upload in line sees it.
+//     3. The Vercel Blob put() stays OUTSIDE the transaction (a network
+//        call must never hold a row lock). The placeholder already
+//        carries the final storageKey/size/checksum, so the put writes
+//        exactly the reserved object.
+//     4. Finalise flips the placeholder to AVAILABLE. If the put (or the
+//        finalise) fails, the placeholder is deleted, freeing the slot.
+//        Nothing about the Blob put is retried here: a retry is a new
+//        upload, which reserves a new slot.
+//
+// A placeholder abandoned by a crashed process (put/finalise never ran)
+// would hold a slot forever, so placeholders older than
+// PENDING_DOCUMENT_TTL_MS are deleted by the next reservation. 15 minutes
+// is far above a ≤10 MB put; a live upload never has a placeholder that
+// old. PENDING_UPLOAD rows are invisible to clients: requestDetail lists
+// AVAILABLE documents only.
+const PENDING_DOCUMENT_TTL_MS = 15 * 60 * 1000;
+
+type ReservedDocumentSlot = {
+  id: string;
+  storageKey: string;
+};
 
 async function rateLimitFeasibilityDocument(
   database: ReturnType<typeof getDb>,
@@ -168,17 +211,107 @@ async function rateLimitFeasibilityDocument(
     authRateLimitSubject("feasibility-request", requestId),
     AUTH_RATE_LIMIT_POLICIES.FEASIBILITY_DOCUMENT,
   );
-  const [existing] = await database
-    .select({ value: count() })
-    .from(feasibilityDocuments)
+}
+
+async function reserveFeasibilityDocumentSlot(
+  database: ReturnType<typeof getDb>,
+  slot: {
+    requestId: string;
+    uploadedByUserId: string;
+    category: string;
+    fileName: string;
+    contentType: string;
+    sizeBytes: number;
+    checksumSha256: string;
+    storageKey: string;
+  },
+): Promise<ReservedDocumentSlot> {
+  return database.transaction(async (tx) => {
+    const [locked] = await tx
+      .select()
+      .from(feasibilityRequests)
+      .where(eq(feasibilityRequests.id, slot.requestId))
+      .for("update");
+    if (!locked)
+      throw Object.assign(new Error("Feasibility request not found"), {
+        status: 404,
+      });
+    // Re-checked under the lock: the status may have changed since the
+    // route's pre-check (e.g. the society submitted while uploading).
+    if (!canSocietyEditFeasibility(locked.status))
+      throw Object.assign(
+        new Error("Documents cannot be added in this status"),
+        { status: 409 },
+      );
+    await tx
+      .delete(feasibilityDocuments)
+      .where(
+        and(
+          eq(feasibilityDocuments.requestId, slot.requestId),
+          eq(feasibilityDocuments.status, "PENDING_UPLOAD"),
+          lt(
+            feasibilityDocuments.createdAt,
+            new Date(Date.now() - PENDING_DOCUMENT_TTL_MS),
+          ),
+        ),
+      );
+    const [existing] = await tx
+      .select({ value: count() })
+      .from(feasibilityDocuments)
+      .where(
+        and(
+          eq(feasibilityDocuments.requestId, slot.requestId),
+          inArray(feasibilityDocuments.status, ["AVAILABLE", "PENDING_UPLOAD"]),
+        ),
+      );
+    if ((existing?.value ?? 0) >= FEASIBILITY_DOCUMENT_CAP)
+      throw tooManyRequestsError();
+    const [reserved] = await tx
+      .insert(feasibilityDocuments)
+      .values({
+        ...slot,
+        storageProvider: "VERCEL_BLOB_PRIVATE",
+        status: "PENDING_UPLOAD",
+      })
+      .returning({ id: feasibilityDocuments.id });
+    return { id: reserved.id, storageKey: slot.storageKey };
+  });
+}
+
+async function finaliseFeasibilityDocumentSlot(
+  database: ReturnType<typeof getDb>,
+  documentId: string,
+): Promise<void> {
+  const [updated] = await database
+    .update(feasibilityDocuments)
+    .set({ status: "AVAILABLE", updatedAt: new Date() })
     .where(
       and(
-        eq(feasibilityDocuments.requestId, requestId),
-        eq(feasibilityDocuments.status, "AVAILABLE"),
+        eq(feasibilityDocuments.id, documentId),
+        eq(feasibilityDocuments.status, "PENDING_UPLOAD"),
+      ),
+    )
+    .returning({ id: feasibilityDocuments.id });
+  if (!updated)
+    throw Object.assign(
+      new Error("Document reservation was lost before the upload finished"),
+      { status: 500 },
+    );
+}
+
+async function discardFeasibilityDocumentSlot(
+  database: ReturnType<typeof getDb>,
+  documentId: string,
+): Promise<void> {
+  // Only a placeholder may be discarded — never an AVAILABLE row.
+  await database
+    .delete(feasibilityDocuments)
+    .where(
+      and(
+        eq(feasibilityDocuments.id, documentId),
+        eq(feasibilityDocuments.status, "PENDING_UPLOAD"),
       ),
     );
-  if ((existing?.value ?? 0) >= FEASIBILITY_DOCUMENT_CAP)
-    throw tooManyRequestsError();
 }
 
 async function societyIdForOrganization(
@@ -300,14 +433,20 @@ router.get(
         return response.status(409).json({
           error: "Complete your Society profile before requesting feasibility",
         });
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate — no list endpoint
+      // returns an unbounded payload.
+      const pagination = parseListPagination(request.query);
       const requests = await getDb()
         .select()
         .from(feasibilityRequests)
         .where(eq(feasibilityRequests.societyId, societyId))
-        .orderBy(desc(feasibilityRequests.updatedAt));
+        .orderBy(desc(feasibilityRequests.updatedAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
       return response.json({
         requests,
         documentUploadsEnabled: privateStorageConfigured(),
+        pagination: { ...pagination, returned: requests.length },
       });
     } catch (error) {
       return next(error);
@@ -339,6 +478,40 @@ router.post(
         request.auth!.organizationId!,
       );
       const [created] = await database.transaction(async (tx) => {
+        // Prompt J Run 2 follow-up, Task 11 (C4) — the open-request cap.
+        // The 5/day rate (above) bounds creations per day, not the total:
+        // without this, a society accumulates ~150 open requests a month
+        // forever. Lock the society row FOR UPDATE so two concurrent
+        // creates for the same society serialize — the count below cannot
+        // be read by both at once (the same TOCTOU shape as C1) — then
+        // count OPEN requests (every status except CLOSED) inside the
+        // same transaction and refuse at the cap. Different societies
+        // lock different rows, so they still create in parallel.
+        const [society] = await tx
+          .select()
+          .from(societies)
+          .where(eq(societies.id, societyId))
+          .for("update");
+        if (!society)
+          throw Object.assign(
+            new Error(
+              "Complete your Society profile before requesting feasibility",
+            ),
+            { status: 409 },
+          );
+        const [open] = await tx
+          .select({ value: count() })
+          .from(feasibilityRequests)
+          .where(
+            and(
+              eq(feasibilityRequests.societyId, societyId),
+              ne(feasibilityRequests.status, "CLOSED"),
+            ),
+          );
+        if (
+          (open?.value ?? 0) >= MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY
+        )
+          throw tooManyRequestsError();
         const rows = await tx
           .insert(feasibilityRequests)
           .values({
@@ -578,31 +751,38 @@ router.post(
       await rateLimitFeasibilityDocument(getDb(), record.id);
       const safeName = fileName.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(-180);
       const storageKey = `feasibility/${record.id}/${randomBytes(12).toString("hex")}-${safeName}`;
-      await put(storageKey, request.body, {
-        access: "private",
+      // Prompt J Run 2 follow-up, Task 3 (C1) — reserve the slot first
+      // (row-locked transaction, see reserveFeasibilityDocumentSlot),
+      // then put the Blob, then finalise. A refused upload reserves
+      // nothing, so it writes no Blob object and no row; a failed put
+      // deletes the placeholder, freeing the slot.
+      const slot = await reserveFeasibilityDocumentSlot(getDb(), {
+        requestId: record.id,
+        uploadedByUserId: request.auth!.userId,
+        category,
+        fileName,
         contentType,
-        addRandomSuffix: false,
+        sizeBytes: request.body.length,
+        checksumSha256: createHash("sha256").update(request.body).digest("hex"),
+        storageKey,
       });
-      const [document] = await getDb()
-        .insert(feasibilityDocuments)
-        .values({
-          requestId: record.id,
-          uploadedByUserId: request.auth!.userId,
-          category,
-          fileName,
+      try {
+        await put(storageKey, request.body, {
+          access: "private",
           contentType,
-          sizeBytes: request.body.length,
-          storageProvider: "VERCEL_BLOB_PRIVATE",
-          storageKey,
-          checksumSha256: createHash("sha256")
-            .update(request.body)
-            .digest("hex"),
-          status: "AVAILABLE",
-        })
-        .returning({
-          id: feasibilityDocuments.id,
-          fileName: feasibilityDocuments.fileName,
+          addRandomSuffix: false,
         });
+      } catch (error) {
+        await discardFeasibilityDocumentSlot(getDb(), slot.id);
+        throw error;
+      }
+      try {
+        await finaliseFeasibilityDocumentSlot(getDb(), slot.id);
+      } catch (error) {
+        await discardFeasibilityDocumentSlot(getDb(), slot.id);
+        throw error;
+      }
+      const document = { id: slot.id, fileName };
       await audit(
         request.auth!.userId,
         "FEASIBILITY_DOCUMENT_ADDED",
@@ -663,8 +843,10 @@ router.get(
   "/admin/feasibility",
   requireAuth(),
   requireRole("ADMIN"),
-  async (_request, response, next) => {
+  async (request, response, next) => {
     try {
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate.
+      const pagination = parseListPagination(request.query);
       const requests = await getDb()
         .select({
           id: feasibilityRequests.id,
@@ -677,8 +859,42 @@ router.get(
           updatedAt: feasibilityRequests.updatedAt,
         })
         .from(feasibilityRequests)
-        .orderBy(desc(feasibilityRequests.updatedAt));
-      return response.json({ requests });
+        .orderBy(desc(feasibilityRequests.updatedAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        requests,
+        pagination: { ...pagination, returned: requests.length },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
+
+router.post(
+  "/admin/feasibility/close-stale-drafts",
+  requireAuth(),
+  requireRole("ADMIN"),
+  async (request, response, next) => {
+    try {
+      // Prompt J Run 2 follow-up, Task 11 (C4) — manual trigger for the
+      // stale-DRAFT auto-close (lib/feasibility-maintenance.ts), following
+      // the /admin/enquiry-email-jobs/process pattern. There is no
+      // cron/scheduler in this repo yet: until one exists, schedule a
+      // daily call to this endpoint (for example a Vercel Cron hitting it
+      // with an admin session). The history rows are recorded against the
+      // invoking admin, with a note marking each closure automatic.
+      const closed = await closeStaleDraftFeasibilityRequests({
+        changedByUserId: request.auth!.userId,
+      });
+      return response.json({
+        closed,
+        closedCount: closed.length,
+        staleAfterDays: STALE_FEASIBILITY_DRAFT_DAYS,
+        notice:
+          "Schedule this daily so stale drafts close without an operator.",
+      });
     } catch (error) {
       return next(error);
     }

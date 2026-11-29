@@ -28,6 +28,7 @@ test("society and authorized admin feasibility routes are registered", () => {
     "POST /feasibility/:id/documents",
     "GET /feasibility/:id/documents/:documentId",
     "GET /admin/feasibility",
+    "POST /admin/feasibility/close-stale-drafts",
     "GET /admin/feasibility/:id",
     "PATCH /admin/feasibility/:id/status",
     "PUT /admin/feasibility/:id/assessment",

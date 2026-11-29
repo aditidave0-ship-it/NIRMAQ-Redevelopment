@@ -20,6 +20,9 @@ test("the complete verification and password recovery API surface is registered"
     "/auth/reset-password",
     "/auth/login",
     "/auth/logout",
+    "/auth/change-password",
+    "/auth/sessions",
+    "/auth/sessions/revoke-all",
     "/auth/me",
   ])
     assert.equal(paths.has(path), true, `${path} should be registered`);

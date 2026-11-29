@@ -44,6 +44,32 @@ export function canSocietyEditFeasibility(status: FeasibilityStatus): boolean {
   return status === "DRAFT" || status === "MORE_INFORMATION_REQUIRED";
 }
 
+// Prompt J Run 2 follow-up, Task 11 (C4) — the feasibility creation cap.
+// Prompt L added a 5/day per-society creation rate, but no cap on how many
+// requests a society can accumulate: 5 a day forever is ~150 open requests
+// a month, each creating request + property-data + history rows plus admin
+// triage work. The cap is on OPEN requests, so a society that finishes (or
+// abandons) a request frees its slot:
+// - OPEN is every status except CLOSED, including ASSESSMENT_READY (ready,
+//   but still awaiting the admin close) and DRAFT (a draft still counts
+//   until it is submitted or auto-closed as stale — see
+//   lib/feasibility-maintenance.ts).
+// - The number 5 matches the daily creation rate: a society can hold at
+//   most one day's worth of creations open at once. A society doing genuine
+//   repeat redevelopment work closes finished requests and reopens slots.
+export const MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY = 5;
+
+// Prompt J Run 2 follow-up, Task 11 (C4) — stale DRAFTs. A DRAFT with no
+// activity for this long is abandoned, not in progress: the auto-close in
+// lib/feasibility-maintenance.ts closes it (DRAFT -> CLOSED, history row,
+// closedAt set) so it stops holding one of the 5 open slots. 30 days is
+// far above any genuine pause between starting a draft and submitting it.
+export const STALE_FEASIBILITY_DRAFT_DAYS = 30;
+
+export function isOpenFeasibilityStatus(status: FeasibilityStatus): boolean {
+  return status !== "CLOSED";
+}
+
 export function requiresMissingInformation(status: FeasibilityStatus): boolean {
   return status === "MORE_INFORMATION_REQUIRED";
 }

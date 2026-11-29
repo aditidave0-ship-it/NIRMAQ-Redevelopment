@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { authRateLimits, type AppDb } from "@workspace/db";
+import {
+  PRIVACY_STATUS_MAX_ATTEMPTS,
+  PRIVACY_STATUS_TOKEN_TTL_MS,
+} from "./privacy-tokens";
 
 export type AuthRateLimitAction =
   | "REGISTER"
@@ -10,6 +14,7 @@ export type AuthRateLimitAction =
   | "LOGIN"
   | "PRIVACY_REQUEST"
   | "PRIVACY_VERIFY"
+  | "PRIVACY_STATUS"
   | "ENQUIRY_SUBMIT"
   | "ENQUIRY_SUBMIT_GLOBAL"
   // Prompt L — standard (non-auth) tier and feasibility quotas. Adding an
@@ -18,7 +23,12 @@ export type AuthRateLimitAction =
   | "STANDARD_REQUEST_GLOBAL"
   | "FEASIBILITY_CREATE"
   | "FEASIBILITY_DOCUMENT"
-  | "RESET_PASSWORD";
+  | "RESET_PASSWORD"
+  // Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
+  // Counted the same way as LOGIN (failures only, see recordAuthFailure):
+  // a stolen session must not be usable to brute-force the current
+  // password and lock the victim out.
+  | "CHANGE_PASSWORD";
 
 export type AuthRateLimitPolicy = {
   limit: number;
@@ -39,6 +49,18 @@ export const AUTH_RATE_LIMIT_POLICIES: Record<
   LOGIN: { limit: 10, windowMs: 15 * 60 * 1000 },
   PRIVACY_REQUEST: { limit: 5, windowMs: 60 * 60 * 1000 },
   PRIVACY_VERIFY: { limit: 10, windowMs: 10 * 60 * 1000 },
+  // Prompt J Run 2, B7 — privacy status reads. Two buckets, same pattern
+  // as PRIVACY_VERIFY: per IP (10x) + per presented status token (below,
+  // in routes/privacy.ts). The window is the status-token TTL (7 days),
+  // so the per-token bucket is effectively a lifetime attempt cap: a token
+  // gets 10 reads, successful or not, and a successful read ROTATES the
+  // token, which starts a fresh bucket under the new token's hash. A
+  // brute-force guesser therefore gets at most 10 guesses per stolen or
+  // guessed token value before a 429.
+  PRIVACY_STATUS: {
+    limit: PRIVACY_STATUS_MAX_ATTEMPTS,
+    windowMs: PRIVACY_STATUS_TOKEN_TTL_MS,
+  },
   // Prompt H, Task 5 — the public enquiry limit (F5). Two buckets, same
   // mechanism as the auth routes (see rateLimitAuthRequest in routes/auth.ts
   // and rateLimitPrivacyRequest in routes/privacy.ts):
@@ -64,11 +86,15 @@ export const AUTH_RATE_LIMIT_POLICIES: Record<
   // - FEASIBILITY_CREATE (per society, 5/day; per IP, 50/day): a society
   //   creates a feasibility request once per redevelopment cycle — 5 a day
   //   is far above any legitimate need. The per-IP bucket is 10x, same
-  //   pattern as the auth actions.
+  //   pattern as the auth actions. The rate bounds creations per day; the
+  //   total is bounded by the open-request cap (5 open per society,
+  //   MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY in
+  //   lib/feasibility-policy.ts, enforced in routes/feasibility.ts).
   // - FEASIBILITY_DOCUMENT (per request, 20/day): burst protection for
   //   uploads. The hard cap is the same number (20 documents per request),
-  //   enforced by a count check in routes/feasibility.ts — the bucket bounds
-  //   bursts, the count check is the cap.
+  //   enforced atomically by the slot reservation in
+  //   routes/feasibility.ts — the bucket bounds bursts, the reservation
+  //   is the cap.
   // - RESET_PASSWORD (per token, 5/hr; per IP, 50/hr): the token is 32–256
   //   chars so brute force is infeasible; the limit bounds token-guessing
   //   floods and DB load. A legitimate user uses one link once.
@@ -77,6 +103,11 @@ export const AUTH_RATE_LIMIT_POLICIES: Record<
   FEASIBILITY_CREATE: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
   FEASIBILITY_DOCUMENT: { limit: 20, windowMs: 24 * 60 * 60 * 1000 },
   RESET_PASSWORD: { limit: 5, windowMs: 60 * 60 * 1000 },
+  // Prompt J Run 2 follow-up, Task 8 (B4) — same budget as LOGIN: a
+  // logged-in password change is a credential check, and the per-account
+  // bucket (10 failures / 15 min) is what stops a stolen session being
+  // used to guess the current password.
+  CHANGE_PASSWORD: { limit: 10, windowMs: 15 * 60 * 1000 },
 };
 
 export function authRateLimitSubject(ip: string, email: string): string {
@@ -108,6 +139,28 @@ export async function enforceAuthRateLimit(
   policy: AuthRateLimitPolicy,
   now = new Date(),
 ): Promise<void> {
+  const requestCount = await incrementAuthRateLimit(
+    database,
+    action,
+    subjectHash,
+    policy,
+    now,
+  );
+  if (requestCount > policy.limit) {
+    throw tooManyRequestsError();
+  }
+}
+
+// Shared upsert behind enforceAuthRateLimit and recordAuthFailure: one
+// increment, returning the bucket's new count. Callers that refuse on the
+// count decide their own refusal (429, or the challenge refusal).
+async function incrementAuthRateLimit(
+  database: AppDb,
+  action: AuthRateLimitAction,
+  subjectHash: string,
+  policy: AuthRateLimitPolicy,
+  now = new Date(),
+): Promise<number> {
   const [bucket] = await database
     .insert(authRateLimits)
     .values({
@@ -129,7 +182,80 @@ export async function enforceAuthRateLimit(
     })
     .returning({ requestCount: authRateLimits.requestCount });
 
-  if ((bucket?.requestCount ?? policy.limit + 1) > policy.limit) {
-    throw tooManyRequestsError();
-  }
+  return bucket?.requestCount ?? policy.limit + 1;
+}
+
+// Prompt J Run 2 follow-up, Task 7 (B1) — count only FAILED credential /
+// OTP attempts toward the per-account bucket.
+//
+// The old shape counted every attempt before any credential check, so
+// anyone who knew a victim's email could exhaust the victim's login
+// (10/15 min), OTP verification (10/10 min) and resend/forgot budgets
+// without knowing anything else. The fix moves the per-account increment
+// to AFTER the credential check, and only for a real failure:
+//
+// - a successful sign-in / verification / password change does not consume
+//   the bucket — and clears it (clearAuthFailures), so a victim who signs
+//   in resets the attacker's accumulated failures;
+// - a rejection that happens before any credential is checked (unknown
+//   email, already-verified account, expired or missing token, malformed
+//   body) does not consume it;
+// - a wrong password / wrong OTP / wrong current password consumes exactly
+//   one.
+//
+// The caller decides the refusal from the returned count: above the policy
+// limit the request is refused (429); at or above the challenge threshold
+// the CAPTCHA hook (lib/auth-challenge.ts) may refuse first. A correct
+// credential ALWAYS succeeds, whatever the count — the bucket bounds
+// guessing, it never locks the account owner out.
+//
+// The per-IP bucket (10x the policy limit) still runs BEFORE the check, in
+// rateLimitAuthRequest — it bounds floods from one IP and cannot target a
+// single account. Resend / forgot-password / registration keep their
+// pre-check per-account buckets: they send email (or create an account),
+// so the bucket there is the email-flood protection, and the B1 harm for
+// them is closed differently — a resend re-sends the live code instead of
+// rotating it, and a forgot keeps the live reset link valid.
+export async function recordAuthFailure(
+  database: AppDb,
+  action: AuthRateLimitAction,
+  email: string,
+  policy: AuthRateLimitPolicy,
+  now = new Date(),
+): Promise<number> {
+  return incrementAuthRateLimit(
+    database,
+    action,
+    authRateLimitSubject("account", email),
+    policy,
+    now,
+  );
+}
+
+// A successful credential check resets the per-account failure count for
+// the current window, so failures accumulated by an attacker do not linger
+// after the owner signs in. Best-effort by design — callers swallow errors
+// and log, never fail a good sign-in over a rate-limit cleanup.
+export async function clearAuthFailures(
+  database: AppDb,
+  action: AuthRateLimitAction,
+  email: string,
+  policy: AuthRateLimitPolicy,
+  now = new Date(),
+): Promise<void> {
+  await database
+    .delete(authRateLimits)
+    .where(
+      and(
+        eq(authRateLimits.action, action),
+        eq(
+          authRateLimits.subjectHash,
+          authRateLimitSubject("account", email),
+        ),
+        eq(
+          authRateLimits.windowStartedAt,
+          rateLimitWindowStart(now, policy.windowMs),
+        ),
+      ),
+    );
 }

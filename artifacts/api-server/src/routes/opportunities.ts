@@ -20,6 +20,7 @@ import {
   assertOpportunityPublishable,
   interestStateForReview,
 } from "../lib/opportunity-policy";
+import { parseListPagination } from "../lib/pagination";
 
 const router: IRouter = Router();
 const opportunityInput = z.object({
@@ -74,6 +75,9 @@ router.get(
   async (request, response, next) => {
     try {
       const input = discoveryQuery.parse(request.query);
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate — no list endpoint
+      // returns an unbounded payload.
+      const pagination = parseListPagination(request.query);
       const database = getDb();
       const filters = [eq(opportunities.status, "PUBLISHED")];
       if (input.q)
@@ -92,7 +96,9 @@ router.get(
         .select(publicOpportunityFields)
         .from(opportunities)
         .where(and(...filters))
-        .orderBy(desc(opportunities.publishedAt));
+        .orderBy(desc(opportunities.publishedAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
       const ids = rows.map((row) => row.id);
       const existing =
         ids.length && request.auth!.organizationId
@@ -124,6 +130,7 @@ router.get(
           ...row,
           interestStatus: statusByOpportunity.get(row.id) ?? null,
         })),
+        pagination: { ...pagination, returned: rows.length },
       });
     } catch (error) {
       return next(error);
@@ -186,13 +193,20 @@ router.get(
   requireRole("SOCIETY"),
   async (request, response, next) => {
     try {
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate.
+      const pagination = parseListPagination(request.query);
       const rows = await getDb()
         .select(publicOpportunityFields)
         .from(opportunities)
         .innerJoin(societies, eq(societies.id, opportunities.societyId))
         .where(eq(societies.organizationId, request.auth!.organizationId!))
-        .orderBy(desc(opportunities.createdAt));
-      return response.json({ opportunities: rows });
+        .orderBy(desc(opportunities.createdAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        opportunities: rows,
+        pagination: { ...pagination, returned: rows.length },
+      });
     } catch (error) {
       return next(error);
     }
@@ -575,6 +589,8 @@ router.get(
         return response
           .status(409)
           .json({ error: "Your account is not connected to an organization" });
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate.
+      const pagination = parseListPagination(request.query);
       const rows = await getDb()
         .select({
           id: opportunityInterests.id,
@@ -595,8 +611,13 @@ router.get(
         .where(
           eq(opportunityInterests.organizationId, request.auth!.organizationId),
         )
-        .orderBy(desc(opportunityInterests.createdAt));
-      return response.json({ interests: rows });
+        .orderBy(desc(opportunityInterests.createdAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        interests: rows,
+        pagination: { ...pagination, returned: rows.length },
+      });
     } catch (error) {
       return next(error);
     }
@@ -677,6 +698,8 @@ router.get(
         return response
           .status(409)
           .json({ error: "Your account is not connected to an organization" });
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate.
+      const pagination = parseListPagination(request.query);
       const rows = await getDb()
         .select({
           id: opportunityInterests.id,
@@ -703,8 +726,13 @@ router.get(
           eq(organizations.id, opportunityInterests.organizationId),
         )
         .where(eq(societies.organizationId, request.auth!.organizationId))
-        .orderBy(desc(opportunityInterests.createdAt));
-      return response.json({ interests: rows });
+        .orderBy(desc(opportunityInterests.createdAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        interests: rows,
+        pagination: { ...pagination, returned: rows.length },
+      });
     } catch (error) {
       return next(error);
     }

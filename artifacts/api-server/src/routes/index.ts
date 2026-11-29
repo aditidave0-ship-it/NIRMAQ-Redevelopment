@@ -9,6 +9,7 @@ import feasibilityRouter from "./feasibility";
 import workspaceRouter from "./workspace";
 import sandboxBillingRouter from "./sandbox-billing";
 import emailJobsRouter from "./email-jobs";
+import rateLimitMaintenanceRouter from "./rate-limit-maintenance";
 import { standardRateLimit } from "../lib/standard-rate-limit";
 
 const router: IRouter = Router();
@@ -30,5 +31,6 @@ router.use(feasibilityRouter);
 router.use(workspaceRouter);
 router.use(sandboxBillingRouter);
 router.use(emailJobsRouter);
+router.use(rateLimitMaintenanceRouter);
 
 export default router;

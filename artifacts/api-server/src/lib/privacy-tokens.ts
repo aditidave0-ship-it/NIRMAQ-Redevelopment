@@ -6,14 +6,27 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 //   * verification token — proves the requester controls the email address.
 //     Single-use, 1-hour expiry, 5 failed attempts. Issued at submission.
 //   * status token — lets the requester check progress later without an
-//     account. Issued when the verification token is consumed. 90-day
-//     expiry, read-only, reveals only that request's own status/history.
+//     account. Issued when the verification token is consumed. 7-day
+//     expiry (Prompt J Run 2, B7 — was 90 days), read-only, reveals only
+//     that request's own status/history. It is ROTATED on every successful
+//     status read (the old token stops working), and failed status reads
+//     are capped per token by the PRIVACY_STATUS rate limit (10 attempts
+//     per token per 7-day window — see lib/auth-rate-limit.ts). The
+//     effective expiry is also capped at 7 days from verification (see
+//     routes/privacy.ts), so tokens issued under the old 90-day TTL stop
+//     working 7 days after verification, not 90.
 //
 // Only SHA-256 hashes are stored. A database read never reveals a token,
 // and tokens are never written to logs.
 export const PRIVACY_VERIFICATION_TTL_MS = 60 * 60 * 1000;
 export const PRIVACY_VERIFICATION_MAX_ATTEMPTS = 5;
-export const PRIVACY_STATUS_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+// Prompt J Run 2, B7: was 90 days. A week is ample for a requester to check
+// progress (they are emailed on every status change) and bounds the window
+// a leaked bearer token stays useful.
+export const PRIVACY_STATUS_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Failed status-token reads allowed per token before the rate limiter
+// refuses with 429 (mirrored in AUTH_RATE_LIMIT_POLICIES.PRIVACY_STATUS).
+export const PRIVACY_STATUS_MAX_ATTEMPTS = 10;
 
 export function hashPrivacyToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");

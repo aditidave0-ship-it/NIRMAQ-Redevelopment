@@ -74,12 +74,32 @@ export async function createSession(
   userId: string,
   response: Response,
   credentialVersion: number,
+  // Prompt J Run 2 follow-up, Task 8 (B4) — login revokes prior sessions.
+  // A stolen session stays usable for the full 14 days if login only ever
+  // INSERTs; revoking first closes the theft window the moment the owner
+  // signs in again. The delete + insert run in one transaction so a
+  // concurrent login cannot resurrect a revoked session, and the new
+  // session is the only live one afterwards. Opt-in (default off) so the
+  // existing direct callers — password-reset races, legacy pre-verification
+  // sessions — keep their exact behaviour; only the login route opts in.
+  options?: { revokePriorSessions?: boolean },
 ): Promise<void> {
   const rawToken = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
-  await database
-    .insert(authSessions)
-    .values({ userId, tokenHash: hashToken(rawToken), expiresAt, credentialVersion });
+  const values = {
+    userId,
+    tokenHash: hashToken(rawToken),
+    expiresAt,
+    credentialVersion,
+  };
+  if (options?.revokePriorSessions) {
+    await database.transaction(async (tx) => {
+      await tx.delete(authSessions).where(eq(authSessions.userId, userId));
+      await tx.insert(authSessions).values(values);
+    });
+  } else {
+    await database.insert(authSessions).values(values);
+  }
   response.cookie(SESSION_COOKIE, rawToken, {
     httpOnly: true,
     sameSite: "lax",
@@ -87,6 +107,56 @@ export async function createSession(
     maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000,
     path: "/",
   });
+}
+
+// Prompt J Run 2 follow-up, Task 8 (B4) — revoke every session for a user
+// (the "log out everywhere" action, and the shared primitive behind
+// login revocation when it is not done inside createSession). The caller
+// clears the presented cookie itself; this only touches the database.
+export async function revokeUserSessions(
+  database: AppDb,
+  userId: string,
+): Promise<void> {
+  await database
+    .delete(authSessions)
+    .where(eq(authSessions.userId, userId));
+}
+
+export type ListedSession = {
+  id: string;
+  createdAt: Date;
+  expiresAt: Date;
+  // True for the session the request itself presented.
+  current: boolean;
+};
+
+// Prompt J Run 2 follow-up, Task 8 (B4) — list a user's live sessions for
+// the logged-in session list. Token hashes are never returned; `current`
+// is derived server-side from the presented cookie. Expired rows are
+// listed too (they read as dead on use) — the caller may filter them, but
+// showing them keeps the list honest about what exists.
+export async function listUserSessions(
+  database: AppDb,
+  userId: string,
+  currentRawToken?: string,
+): Promise<ListedSession[]> {
+  const rows = await database
+    .select({
+      id: authSessions.id,
+      tokenHash: authSessions.tokenHash,
+      createdAt: authSessions.createdAt,
+      expiresAt: authSessions.expiresAt,
+    })
+    .from(authSessions)
+    .where(eq(authSessions.userId, userId))
+    .orderBy(authSessions.createdAt);
+  const currentHash = currentRawToken ? hashToken(currentRawToken) : null;
+  return rows.map((row) => ({
+    id: row.id,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    current: currentHash !== null && row.tokenHash === currentHash,
+  }));
 }
 
 export async function clearSession(

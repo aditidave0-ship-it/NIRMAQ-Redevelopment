@@ -155,8 +155,10 @@ overrides:
   "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0"
   esbuild: "0.27.3"
   # Prompt L (28 Nov 2026): security overrides for the pnpm audit findings.
-  # body-parser is deliberately NOT overridden here — J finding F1, gated on
-  # the F1/F4/F7 addendum decision. Express stays ^5.2.1.
+  # Prompt J Run 2 follow-up, Task 1 (F1, 29 Nov 2026): body-parser 2.4.0
+  # fixes CVE-2026-111181 (GHSA-27r3-jxmh-p828, CVSS 7.5) — one crafted
+  # gzip request could crash the API process on 2.3.0. Express stays ^5.2.1.
+  body-parser: "2.4.0"
   # qs 6.16.1 covers GHSA-x5fp, GHSA-4mjr and GHSA-6pq8 (patched >=6.16.1).
   qs: "6.16.1"
   # proxy-addr 2.0.8 fixes CVE-2026-90711 (GHSA-jqcg-44mw-7w3h, critical).
