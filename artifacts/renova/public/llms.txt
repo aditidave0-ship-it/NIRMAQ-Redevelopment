@@ -1,0 +1,60 @@
+# NIRMAQ
+
+> NIRMAQ connects Mumbai housing societies, developers, PMCs, architects and
+> professionals to make redevelopment simpler and better connected. NIRMAQ is
+> a consulting platform, not a developer and not a broker: a society gets a
+> first look at its building's redevelopment potential, prepares its
+> documents, and submits an enquiry; the NIRMAQ team reviews it and gives a
+> tentative feasibility indication. The detailed study is done by the NIRMAQ
+> team. No figures, areas, or development-potential numbers are published. Contact:
+> info@nirmaq.in. Founder: Aziz Parihar.
+
+## Start here
+
+- [NIRMAQ | Redevelopment, Reimagined](https://nirmaq.in/)
+- [Get Started](https://nirmaq.in/get-started)
+- [About NIRMAQ](https://nirmaq.in/about)
+- [Contact NIRMAQ](https://nirmaq.in/contact)
+
+## For housing societies
+
+- [For Housing Societies](https://nirmaq.in/societies)
+- [How It Works for Societies](https://nirmaq.in/societies/how-it-works)
+- [Feasibility Check](https://nirmaq.in/feasibility-check)
+- [Feasibility Dashboard](https://nirmaq.in/feasibility-dashboard)
+- [Society Intake Form](https://nirmaq.in/societies/intake-form)
+- [Feasibility Documents](https://nirmaq.in/societies/documents)
+
+## For developers
+
+- [For Developers](https://nirmaq.in/developers)
+
+## For professionals
+
+- [For Professionals](https://nirmaq.in/professionals)
+- [Project Management Consultants](https://nirmaq.in/professionals/pmcs)
+- [Architects](https://nirmaq.in/professionals/architects)
+- [Legal Professionals](https://nirmaq.in/professionals/legal)
+- [Other Professionals](https://nirmaq.in/professionals/others)
+- [Ecosystem](https://nirmaq.in/ecosystem)
+
+## Knowledge centre
+
+- [Knowledge Centre](https://nirmaq.in/knowledge-centre)
+- [Redevelopment Guide](https://nirmaq.in/knowledge-centre/redevelopment-guide)
+- [Society Process](https://nirmaq.in/knowledge-centre/society-process)
+- [Developer Selection](https://nirmaq.in/knowledge-centre/developer-selection)
+- [Frequently Asked Questions](https://nirmaq.in/knowledge-centre/faqs)
+- [DCPR 2034 Guide](https://nirmaq.in/knowledge-centre/dcpr-2034)
+- [Regulations](https://nirmaq.in/regulations)
+
+## Success stories
+
+- [Success Stories](https://nirmaq.in/success-stories)
+
+## Optional
+
+- [Privacy Policy](https://nirmaq.in/privacy)
+- [File a Privacy Request](https://nirmaq.in/privacy/request)
+- [Terms of Use](https://nirmaq.in/terms)
+- [Grievance Redressal](https://nirmaq.in/grievance)
