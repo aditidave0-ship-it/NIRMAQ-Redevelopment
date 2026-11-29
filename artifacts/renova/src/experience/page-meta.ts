@@ -10,6 +10,12 @@
  * "Redevelopment, Reimagined" is the site's own line — and the
  * descriptions are the pages' own opening lines. Nothing here invents
  * a tagline, a claim, or a figure.
+ *
+ * Open Graph: every route shares the site's one OG image
+ * (renova-hero-tower-44.webp) — no per-section OG image exists, so none
+ * is invented. ogType is "website" for every route (no Article pages).
+ * The build-time prerender (scripts/prerender-meta.mjs) uses the same
+ * table, so crawlers that do not run JavaScript see per-route tags too.
  */
 
 export const SITE_TITLE = "NIRMAQ | Redevelopment, Reimagined";
@@ -17,9 +23,16 @@ export const SITE_TITLE = "NIRMAQ | Redevelopment, Reimagined";
 export const SITE_DESCRIPTION =
   "NIRMAQ connects Mumbai housing societies, developers, PMCs, architects and professionals to make redevelopment simpler and better connected.";
 
+export const SITE_OG_IMAGE =
+  "https://nirmaq.in/renova-hero-tower-44.webp";
+
 export type PageMeta = {
   title: string;
   description: string;
+  /** Open Graph image. Defaults to SITE_OG_IMAGE — the site's only OG image. */
+  ogImage?: string;
+  /** Open Graph type. Defaults to "website". */
+  ogType?: string;
 };
 
 const PAGE_META: Record<string, PageMeta> = {
@@ -43,6 +56,28 @@ const PAGE_META: Record<string, PageMeta> = {
     title: "NIRMAQ | For Professionals",
     description:
       "PMCs, architects, advocates and redevelopment professionals — find the right opportunities in Mumbai.",
+  },
+  // Descriptions below are the pages' own opening lines (intro copy in
+  // src/App.tsx), checked 29 Nov 2026 against each page before merging.
+  "/professionals/pmcs": {
+    title: "NIRMAQ | Project Management Consultants",
+    description:
+      "Connect with project management consultants experienced in feasibility, tendering, evaluation, execution monitoring and society communication.",
+  },
+  "/professionals/architects": {
+    title: "NIRMAQ | Architects",
+    description:
+      "Find architects who combine planning knowledge, design quality and practical coordination for Mumbai redevelopment projects.",
+  },
+  "/professionals/legal": {
+    title: "NIRMAQ | Legal Professionals",
+    description:
+      "Connect with legal professionals experienced in society title, conveyance, tender safeguards, development agreements and member rights.",
+  },
+  "/professionals/others": {
+    title: "NIRMAQ | Other Professionals",
+    description:
+      "Find the technical, financial and coordination support needed for clearer decisions and stronger project delivery.",
   },
   "/ecosystem": {
     title: "NIRMAQ | Ecosystem",
@@ -73,6 +108,26 @@ const PAGE_META: Record<string, PageMeta> = {
     title: "NIRMAQ | Get Started",
     description:
       "Start with your role — housing society, developer, PMC or professional — and see plainly what happens next on NIRMAQ.",
+  },
+  "/knowledge-centre": {
+    title: "NIRMAQ | Knowledge Centre",
+    description:
+      "Plain-language guidance for committees, developers and professionals navigating Mumbai redevelopment.",
+  },
+  "/knowledge-centre/redevelopment-guide": {
+    title: "NIRMAQ | Redevelopment Guide",
+    description:
+      "Use this guide to understand the major decisions, documents and safeguards across the redevelopment lifecycle.",
+  },
+  "/knowledge-centre/society-process": {
+    title: "NIRMAQ | Society Process",
+    description:
+      "Understand the sequence of member communication, resolutions, professional appointments and project decisions.",
+  },
+  "/knowledge-centre/developer-selection": {
+    title: "NIRMAQ | Developer Selection",
+    description:
+      "A strong selection process tests capability, financial strength, design quality, terms and execution safeguards.",
   },
   "/knowledge-centre/dcpr-2034": {
     title: "NIRMAQ | DCPR 2034 Guide",
@@ -116,11 +171,21 @@ const PAGE_META: Record<string, PageMeta> = {
     description:
       "NIRMAQ connects Mumbai housing societies, developers, PMCs, architects and professionals to make redevelopment simpler and better connected.",
   },
+  "/success-stories": {
+    title: "NIRMAQ | Success Stories",
+    description:
+      "NIRMAQ success stories will document the challenge, the people, the process and the community outcome.",
+  },
 };
 
 /** The search title and description for a route. Unknown routes get the site default — never an empty title. */
 export function getPageMeta(pathname: string): PageMeta {
-  return PAGE_META[pathname] ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
+  const meta = PAGE_META[pathname] ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
+  return {
+    ...meta,
+    ogImage: meta.ogImage ?? SITE_OG_IMAGE,
+    ogType: meta.ogType ?? "website",
+  };
 }
 
 /** The canonical URL for a route — the one address Google should index for it. */

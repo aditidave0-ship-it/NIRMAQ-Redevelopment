@@ -1,0 +1,139 @@
+/**
+ * prerender-meta.mjs — build-time per-route metadata for the NIRMAQ SPA.
+ *
+ * The site is a single-page app: vite build emits one dist/public/index.html
+ * shell. Crawlers that do not run JavaScript (WhatsApp, LinkedIn, and any
+ * indexer that reads raw HTML) see only that shell's homepage tags.
+ * This script runs AFTER `vite build` and writes one static HTML file per
+ * sitemap route — dist/public/<route>/index.html — with that route's title,
+ * description, canonical URL, and Open Graph / Twitter tags substituted
+ * into the shell. Vercel serves a matching static file before the
+ * /(.*) -> /index.html rewrite, so /societies serves the societies tags.
+ *
+ * No new dependencies. Route list comes from public/sitemap.xml (the same
+ * list Google is given); metadata comes from src/experience/page-meta.ts
+ * (the same table the app uses on navigation), imported the same way the
+ * existing node:test suite already imports it — which relies on Node's
+ * TypeScript type-stripping. VERIFY `node --version` supports it before
+ * running (see the pack's §7); if it does not, the build fails here
+ * rather than silently shipping the shell.
+ *
+ * 404: dist/public/404.html is written with a noindex shell. HONEST LIMIT —
+ * it does NOT fix soft 404s on its own: while vercel.json keeps the
+ * /(.*) -> /index.html rewrite, unknown paths still serve the shell with
+ * HTTP 200. The real 404 status is Prompt I Task 1's job; this file only
+ * makes sure a proper 404 page exists the day that rewrite changes.
+ */
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  SITE_DESCRIPTION,
+  SITE_OG_IMAGE,
+  SITE_TITLE,
+  getCanonicalUrl,
+  getPageMeta,
+} from "../src/experience/page-meta.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const distDir = join(root, "dist", "public");
+const shellPath = join(distDir, "index.html");
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Replace a tag's content attribute, or fail loudly if the tag is absent. */
+function replaceMeta(html, attribute, key, content) {
+  const pattern = new RegExp(
+    `(<meta\\s+${attribute}="${escapeRegExp(key)}"\\s+content=")[^"]*(")`,
+  );
+  if (!pattern.test(html)) {
+    throw new Error(`prerender: shell is missing <meta ${attribute}="${key}">`);
+  }
+  return html.replace(pattern, `$1${content}$2`);
+}
+
+function replaceTitle(html, title) {
+  if (!/<title>[^<]*<\/title>/.test(html)) {
+    throw new Error("prerender: shell is missing <title>");
+  }
+  return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+}
+
+function replaceCanonical(html, href) {
+  const pattern = /(<link\s+rel="canonical"\s+href=")[^"]*(")/;
+  if (!pattern.test(html)) {
+    throw new Error('prerender: shell is missing <link rel="canonical">');
+  }
+  return html.replace(pattern, `$1${href}$2`);
+}
+
+/**
+ * Return the shell HTML with one route's metadata substituted in.
+ * Exported so tests/page-meta.test.mjs can assert the substitutions
+ * without running a build.
+ */
+export function substituteMetaHtml(shell, pathname) {
+  const meta = getPageMeta(pathname);
+  const canonical = getCanonicalUrl(pathname);
+  const ogImage = meta.ogImage ?? SITE_OG_IMAGE;
+  const ogType = meta.ogType ?? "website";
+  let html = shell;
+  html = replaceTitle(html, meta.title);
+  html = replaceMeta(html, "name", "description", meta.description);
+  html = replaceCanonical(html, canonical);
+  html = replaceMeta(html, "property", "og:title", meta.title);
+  html = replaceMeta(html, "property", "og:description", meta.description);
+  html = replaceMeta(html, "property", "og:url", canonical);
+  html = replaceMeta(html, "property", "og:type", ogType);
+  html = replaceMeta(html, "property", "og:image", ogImage);
+  html = replaceMeta(html, "name", "twitter:title", meta.title);
+  html = replaceMeta(html, "name", "twitter:description", meta.description);
+  html = replaceMeta(html, "name", "twitter:image", ogImage);
+  return html;
+}
+
+/** Route pathnames from public/sitemap.xml — the same list Google is given. */
+export function sitemapRoutes() {
+  const sitemap = readFileSync(join(root, "public", "sitemap.xml"), "utf8");
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  if (locs.length === 0) throw new Error("prerender: sitemap has no <loc> URLs");
+  return locs.map((loc) => new URL(loc).pathname);
+}
+
+function main() {
+  const shell = readFileSync(shellPath, "utf8");
+  const routes = sitemapRoutes();
+  for (const route of routes) {
+    const outDir = route === "/" ? distDir : join(distDir, route.slice(1));
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "index.html"), substituteMetaHtml(shell, route));
+  }
+  // 404 page: same shell, noindex, homepage canonical. See the header note:
+  // this file alone does not change the HTTP status of unknown paths.
+  let notFound = substituteMetaHtml(shell, "/");
+  notFound = replaceTitle(notFound, "NIRMAQ | Page Not Found");
+  notFound = replaceMeta(notFound, "name", "description", SITE_DESCRIPTION);
+  if (!/<meta\s+name="robots"/.test(notFound)) {
+    throw new Error('prerender: shell is missing <meta name="robots">');
+  }
+  notFound = replaceMeta(notFound, "name", "robots", "noindex, follow");
+  writeFileSync(join(distDir, "404.html"), notFound);
+  // eslint-disable-next-line no-console
+  console.log(
+    `prerender-meta: wrote ${routes.length} route pages + 404.html into ${distDir}`,
+  );
+}
+
+// Run only when executed directly (e.g. `node scripts/prerender-meta.mjs`
+// from the build script). Importing this module from the test suite must NOT
+// run main(): there is no dist/ yet at test time, and the tests only need
+// substituteMetaHtml / sitemapRoutes.
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
+}

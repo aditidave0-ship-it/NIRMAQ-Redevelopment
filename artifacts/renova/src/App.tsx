@@ -9,7 +9,9 @@ import { IntakeFormPage } from "./experience/IntakeForm";
 import { FeasibilityDocumentsPage } from "./experience/FeasibilityDocuments";
 import { FeasibilityDashboardPage } from "./experience/FeasibilityDashboard";
 import { GetStartedPage } from "./experience/GetStarted";
-import { getCanonicalUrl, getPageMeta } from "./experience/page-meta";
+import { getCanonicalUrl, getPageMeta, SITE_OG_IMAGE } from "./experience/page-meta";
+import { AnalyticsConsentBanner } from "./components/AnalyticsConsentBanner";
+import { initAnalytics } from "./lib/analytics";
 import { PrivacyPage } from "./experience/PrivacyPages";
 import { PrivacyRequestPage } from "./experience/PrivacyRequestPage";
 import { sendRequirementEnquiry } from "./experience/requirement-enquiry";
@@ -2465,6 +2467,22 @@ function PublicPage({ page }: { page: PublicPageData }) {
   );
 }
 
+/** Set a meta tag's content, creating the tag if it is missing. */
+function setMetaTag(
+  attribute: "property" | "name",
+  key: string,
+  content: string,
+) {
+  const selector = `meta[${attribute}="${key}"]`;
+  let tag = document.querySelector(selector);
+  if (!tag) {
+    tag = document.createElement("meta");
+    tag.setAttribute(attribute, key);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute("content", content);
+}
+
 function Router() {
   const [location, navigate] = useLocation();
   const pathname = location.split("?")[0];
@@ -2492,14 +2510,27 @@ function Router() {
   }, [legacyApplication, pathname, navigate]);
   // Search engines see one served page for every route, so the title,
   // description and canonical URL are set per route on navigation.
+  // Open Graph / Twitter tags are updated the same way for in-app shares.
+  // Honest limit: crawlers that do not run JavaScript (WhatsApp, LinkedIn)
+  // never see these updates — the build-time prerender
+  // (scripts/prerender-meta.mjs) writes the same tags into static HTML
+  // per route, which is what fixes link previews.
   useEffect(() => {
     const meta = getPageMeta(pathname);
+    const canonicalUrl = getCanonicalUrl(pathname);
     document.title = meta.title;
     const description = document.querySelector('meta[name="description"]');
     if (description) description.setAttribute("content", meta.description);
     const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical)
-      canonical.setAttribute("href", getCanonicalUrl(pathname));
+    if (canonical) canonical.setAttribute("href", canonicalUrl);
+    setMetaTag("property", "og:title", meta.title);
+    setMetaTag("property", "og:description", meta.description);
+    setMetaTag("property", "og:url", canonicalUrl);
+    setMetaTag("property", "og:type", meta.ogType ?? "website");
+    setMetaTag("property", "og:image", meta.ogImage ?? SITE_OG_IMAGE);
+    setMetaTag("name", "twitter:title", meta.title);
+    setMetaTag("name", "twitter:description", meta.description);
+    setMetaTag("name", "twitter:image", meta.ogImage ?? SITE_OG_IMAGE);
   }, [pathname]);
   if (legacyApplication)
     return <LoadingPage label="Opening your NIRMAQ workspace" />;
@@ -2571,11 +2602,18 @@ function Router() {
 }
 
 function App() {
+  // GA4 is prepared but OFF: initAnalytics() loads nothing unless a visitor
+  // accepted analytics AND a Measurement ID is configured (see lib/analytics).
+  useEffect(() => {
+    initAnalytics();
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <Router />
         <Toaster />
+        <AnalyticsConsentBanner />
       </TooltipProvider>
     </QueryClientProvider>
   );

@@ -1,4 +1,15 @@
+# NIRMAQ — nirmaq.in
+# AI-search crawlers are explicitly welcome. ChatGPT Search answers from the
+# Bing index and fetches pages with OAI-SearchBot / ChatGPT-User; blocking
+# them would remove nirmaq.in from ChatGPT answers. There is no ChatGPT
+# submission form — being crawlable by these bots is the only route in.
 User-agent: *
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
 Allow: /
 
 Sitemap: https://nirmaq.in/sitemap.xml
