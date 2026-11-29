@@ -4,15 +4,19 @@ import { isPublicRegistrationOpen as reviewedRegistrationOpen } from "../lib/reg
 import { z } from "@workspace/api-zod";
 import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import {
+  SESSION_COOKIE,
   getDb,
   clearSession,
   createSession,
   hashPassword,
+  listUserSessions,
   readSession,
+  revokeUserSessions,
   verifyPassword,
 } from "../lib/session";
 import {
   EMAIL_OTP_MAX_ATTEMPTS,
+  emailOtpForLiveToken,
   ensureEmailOtpConfigured,
   hashAuthToken,
   issueEmailOtp,
@@ -30,11 +34,20 @@ import {
 } from "../lib/email";
 import {
   authRateLimitSubject,
+  clearAuthFailures,
   enforceAuthRateLimit,
+  recordAuthFailure,
+  tooManyRequestsError,
   AUTH_RATE_LIMIT_POLICIES,
   type AuthRateLimitAction,
   type AuthRateLimitPolicy,
 } from "../lib/auth-rate-limit";
+import {
+  AUTH_CHALLENGE_HEADER,
+  authChallengeRequired,
+  authChallengeRequiredError,
+  verifyAuthChallengeToken,
+} from "../lib/auth-challenge";
 import { logger } from "../lib/logger";
 import { requireDb } from "@workspace/db";
 import {
@@ -90,6 +103,14 @@ const verificationOtpSchema = z.object({
 });
 const tokenSchema = z.object({ token: z.string().min(32).max(256) });
 const resetPasswordSchema = tokenSchema.extend({ password: passwordSchema });
+// Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
+// The current password is required and checked server-side; a successful
+// change bumps credentialVersion and revokes every session (including the
+// one making the request), so the user signs in again with the new password.
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  password: passwordSchema,
+});
 
 const AUTH_RATE_LIMITS: Record<AuthRateLimitAction, AuthRateLimitPolicy> =
   AUTH_RATE_LIMIT_POLICIES;
@@ -146,6 +167,16 @@ async function rateLimitAuthRequest(
   request: { ip?: string },
   email: string,
   action: AuthRateLimitAction,
+  // Prompt J Run 2 follow-up, Task 7 (B1) — the per-account bucket for
+  // LOGIN / VERIFY_EMAIL / CHANGE_PASSWORD is no longer charged here. It
+  // is charged after the credential check, only on a real failure (see
+  // recordFailedAuthAttempt): counting every attempt up front let anyone
+  // who knew a victim's email exhaust the victim's budget. The per-IP
+  // bucket (10x) still runs up front — it bounds floods from one IP and
+  // cannot target a single account. Resend / forgot / registration keep
+  // the default "ip-and-account" scope: they send email or create an
+  // account, so their per-account bucket is the email-flood protection.
+  scope: "ip-and-account" | "ip-only" = "ip-and-account",
 ) {
   await enforceAuthRateLimit(
     database,
@@ -153,12 +184,68 @@ async function rateLimitAuthRequest(
     authRateLimitSubject(request.ip || "unknown", "*"),
     { ...AUTH_RATE_LIMITS[action], limit: AUTH_RATE_LIMITS[action].limit * 10 },
   );
-  await enforceAuthRateLimit(
+  if (scope === "ip-and-account") {
+    await enforceAuthRateLimit(
+      database,
+      action,
+      authRateLimitSubject("account", email),
+      AUTH_RATE_LIMITS[action],
+    );
+  }
+}
+
+// Prompt J Run 2 follow-up, Task 7 (B1) — charge one failed credential /
+// OTP attempt to the per-account bucket and decide the refusal. Called
+// ONLY after a real credential was checked and failed, never for
+// pre-check rejections (unknown email, already-verified account, missing
+// or expired token). Throws 429 when the failure budget is spent, or
+// 429 AUTH_CHALLENGE_REQUIRED once the challenge threshold is reached
+// and no verified challenge token was presented (see lib/auth-challenge.ts).
+// A correct credential never reaches this function, so the bucket bounds
+// guessing and never locks the owner out.
+async function recordFailedAuthAttempt(
+  database: ReturnType<typeof getDb>,
+  request: { get?(name: string): string | undefined },
+  email: string,
+  action: AuthRateLimitAction,
+): Promise<void> {
+  const count = await recordAuthFailure(
     database,
     action,
-    authRateLimitSubject("account", email),
+    email,
     AUTH_RATE_LIMITS[action],
   );
+  if (authChallengeRequired(count)) {
+    const challenge = await verifyAuthChallengeToken(
+      request.get?.(AUTH_CHALLENGE_HEADER),
+    );
+    if (!challenge.verified) throw authChallengeRequiredError();
+  }
+  if (count > AUTH_RATE_LIMITS[action].limit) throw tooManyRequestsError();
+}
+
+// A successful credential check resets the per-account failure count, so
+// failures accumulated by an attacker do not linger after the owner signs
+// in. Best-effort: a good sign-in must never fail over a rate-limit
+// cleanup — the failure is logged and the sign-in proceeds.
+async function clearAuthFailuresBestEffort(
+  database: ReturnType<typeof getDb>,
+  action: AuthRateLimitAction,
+  email: string,
+): Promise<void> {
+  try {
+    await clearAuthFailures(
+      database,
+      action,
+      email,
+      AUTH_RATE_LIMITS[action],
+    );
+  } catch (error) {
+    logger.warn(
+      { operation: "clear-auth-failures", action, error },
+      "Could not clear the per-account failure count after a successful sign-in",
+    );
+  }
 }
 
 async function rateLimitResetPassword(
@@ -194,7 +281,23 @@ async function rateLimitResetPassword(
   );
 }
 
-async function replaceVerificationOtp(
+// Prompt J Run 2 follow-up, Task 7 (B1) — resend re-sends the EXISTING
+// live code instead of rotating it, and rotates only when no live code
+// exists (expired, used, or attempt-exhausted). The old shape deleted the
+// live token on every resend, so the code already in the user's inbox went
+// stale — and every resend also reset the token's failed-attempt counter,
+// giving an attacker a fresh guessing budget. Reuse keeps one live code:
+// the inbox code keeps working, and its attempt counter keeps
+// accumulating across resends.
+//
+// The code is stored only as an HMAC hash, so reuse works because the OTP
+// is deterministic per (user, expiry) — see deriveEmailOtp in
+// lib/auth-tokens.ts. emailOtpForLiveToken() reproduces the code from the
+// stored row and returns null for a pre-reuse token (random code), in
+// which case this rotates instead of re-sending a code that would not
+// verify. Re-sending re-arms the 60 s cooldown (createdAt is updated),
+// so the cooldown still bounds email volume.
+async function resendVerificationOtp(
   database: ReturnType<typeof getDb>,
   userId: string,
   cooldownMs = 0,
@@ -206,21 +309,48 @@ async function replaceVerificationOtp(
       .where(eq(users.id, userId))
       .for("update");
     if (!user || user.emailVerifiedAt !== null) return null;
+    const now = new Date();
+    const [latest] = await tx
+      .select({ createdAt: authTokens.createdAt })
+      .from(authTokens)
+      .where(
+        and(
+          eq(authTokens.userId, userId),
+          eq(authTokens.purpose, "EMAIL_VERIFICATION"),
+        ),
+      )
+      .orderBy(desc(authTokens.createdAt))
+      .limit(1);
     if (cooldownMs > 0) {
-      const [latest] = await tx
-        .select({ createdAt: authTokens.createdAt })
-        .from(authTokens)
-        .where(
-          and(
-            eq(authTokens.userId, userId),
-            eq(authTokens.purpose, "EMAIL_VERIFICATION"),
-          ),
-        )
-        .orderBy(desc(authTokens.createdAt))
-        .limit(1);
       if (latest && latest.createdAt.getTime() > Date.now() - cooldownMs)
         return null;
     }
+    const [live] = await tx
+      .select()
+      .from(authTokens)
+      .where(
+        and(
+          eq(authTokens.userId, userId),
+          eq(authTokens.purpose, "EMAIL_VERIFICATION"),
+          isNull(authTokens.usedAt),
+        ),
+      )
+      .orderBy(desc(authTokens.createdAt))
+      .limit(1)
+      .for("update");
+    if (live && isUsableAuthToken(live, "EMAIL_VERIFICATION", now)) {
+      const otp = emailOtpForLiveToken(userId, live);
+      if (otp) {
+        // Same code, same row — only the cooldown is re-armed.
+        await tx
+          .update(authTokens)
+          .set({ createdAt: now })
+          .where(eq(authTokens.id, live.id));
+        return otp;
+      }
+      // Pre-reuse token (random code): fall through to rotation.
+    }
+    // No live code — rotate: drop the stale rows and issue a fresh code.
     const issued = issueEmailOtp(userId);
     await tx
       .delete(authTokens)
@@ -279,6 +409,18 @@ async function replaceAuthToken(
       if (latest && latest.createdAt.getTime() > Date.now() - cooldownMs)
         return null;
     }
+    // Prompt J Run 2 follow-up, Task 7 (B1) — a forgot-password request
+    // no longer invalidates the victim's live reset link. The old shape
+    // deleted every unused reset token before issuing a new one, so the
+    // link already in the user's inbox went stale. The reset token is a
+    // 32-byte random value stored only as a hash, so it cannot be
+    // re-derived and re-sent the way the OTP can — instead the live token
+    // is KEPT: the new link is issued alongside it, and either link works
+    // until it is used or expires. Only expired tokens are cleaned up.
+    // Using any reset link still consumes every live reset token for the
+    // user (see the reset-password route), so a successful reset leaves
+    // no live link behind. The 60 s cooldown and the 5/hr per-account
+    // bucket still bound how many links one account can be sent.
     const issued = issueAuthToken(purpose);
     await tx
       .delete(authTokens)
@@ -287,6 +429,7 @@ async function replaceAuthToken(
           eq(authTokens.userId, userId),
           eq(authTokens.purpose, purpose),
           isNull(authTokens.usedAt),
+          lt(authTokens.expiresAt, new Date()),
         ),
       );
     await tx.insert(authTokens).values({
@@ -401,7 +544,16 @@ router.post("/auth/verify-email", async (request, response, next) => {
     const input = verificationOtpSchema.parse(request.body);
     ensureEmailOtpConfigured();
     const database = requireDb();
-    await rateLimitAuthRequest(database, request, input.email, "VERIFY_EMAIL");
+    // B1: per-account bucket charged after the OTP check, only on a wrong
+    // code — see recordFailedAuthAttempt below. Pre-check rejections
+    // (unknown email, already verified, no live token) consume nothing.
+    await rateLimitAuthRequest(
+      database,
+      request,
+      input.email,
+      "VERIFY_EMAIL",
+      "ip-only",
+    );
     const verified = await database.transaction(async (tx) => {
       // Issuance, verification and reset all acquire the user before token locks.
       const [user] = await tx
@@ -413,7 +565,7 @@ router.post("/auth/verify-email", async (request, response, next) => {
         .from(users)
         .where(eq(users.email, input.email))
         .for("update");
-      if (!user || user.emailVerifiedAt !== null) return null;
+      if (!user || user.emailVerifiedAt !== null) return { outcome: "invalid" as const };
       const [record] = await tx
         .select()
         .from(authTokens)
@@ -429,7 +581,7 @@ router.post("/auth/verify-email", async (request, response, next) => {
         .for("update");
       const now = new Date();
       if (!record || !isUsableAuthToken(record, "EMAIL_VERIFICATION", now))
-        return null;
+        return { outcome: "invalid" as const };
       if (!verifyEmailOtpHash(user.id, input.otp, record.tokenHash)) {
         await tx
           .update(authTokens)
@@ -438,7 +590,8 @@ router.post("/auth/verify-email", async (request, response, next) => {
             lastAttemptAt: now,
           })
           .where(eq(authTokens.id, record.id));
-        return null;
+        // A wrong code against a live token: a failed OTP attempt.
+        return { outcome: "wrong-otp" as const };
       }
       const [consumed] = await tx
         .update(authTokens)
@@ -452,7 +605,7 @@ router.post("/auth/verify-email", async (request, response, next) => {
           ),
         )
         .returning({ id: authTokens.id });
-      if (!consumed) return null;
+      if (!consumed) return { outcome: "invalid" as const };
       await tx
         .update(users)
         .set({
@@ -465,16 +618,33 @@ router.post("/auth/verify-email", async (request, response, next) => {
       // Legacy pre-verification sessions must not spring back into validity
       // when the account owner verifies. Activation requires a fresh login.
       await tx.delete(authSessions).where(eq(authSessions.userId, user.id));
-      return user;
+      return { outcome: "verified" as const, user };
     });
-    if (!verified)
+    if (verified.outcome === "wrong-otp") {
+      // B1: charge the failed attempt (throws 429 past the budget or the
+      // challenge threshold); otherwise the answer stays a plain 400.
+      await recordFailedAuthAttempt(
+        database,
+        request,
+        input.email,
+        "VERIFY_EMAIL",
+      );
       return response
         .status(400)
         .json({ error: "Verification code is incorrect or expired" });
+    }
+    if (verified.outcome !== "verified")
+      return response
+        .status(400)
+        .json({ error: "Verification code is incorrect or expired" });
+    // A correct code clears the failure count (B1): the owner's success
+    // resets whatever an attacker accumulated.
+    await clearAuthFailuresBestEffort(database, "VERIFY_EMAIL", input.email);
+    const verifiedUser = verified.user;
     try {
       const brand = getEmailBrand();
       await getEmailProvider(brand).send({
-        to: verified.email,
+        to: verifiedUser.email,
         ...welcomeEmail(brand),
       });
     } catch {
@@ -537,7 +707,7 @@ router.post("/auth/resend-verification", async (request, response, next) => {
       .where(and(eq(users.email, input.email), isNull(users.emailVerifiedAt)))
       .limit(1);
     if (user) {
-      const otp = await replaceVerificationOtp(database, user.id, 60_000);
+      const otp = await resendVerificationOtp(database, user.id, 60_000);
       if (otp) {
         try {
           await getEmailProvider(brand).send({
@@ -702,7 +872,11 @@ router.post("/auth/login", async (request, response, next) => {
   try {
     const input = loginSchema.parse(request.body);
     const database = requireDb();
-    await rateLimitAuthRequest(database, request, input.email, "LOGIN");
+    // B1: only the per-IP bucket runs up front. The per-account bucket is
+    // charged after the password check, only on a real failure — counting
+    // every attempt up front let anyone who knew a victim's email lock
+    // the victim out of login.
+    await rateLimitAuthRequest(database, request, input.email, "LOGIN", "ip-only");
     const rows = await database
       .select({
         user: users,
@@ -723,15 +897,30 @@ router.post("/auth/login", async (request, response, next) => {
       )
       .limit(1);
     const row = rows[0];
-    if (!row || !verifyPassword(input.password, row.user.passwordHash))
+    if (!row || !verifyPassword(input.password, row.user.passwordHash)) {
+      // Only a real account whose password was checked and failed is
+      // charged. An unknown email (or an inactive / unverified account)
+      // consumes nothing — there is no credential to fail against, and
+      // charging it would let an attacker fill buckets for addresses
+      // that do not exist yet.
+      if (row)
+        await recordFailedAuthAttempt(database, request, input.email, "LOGIN");
       return response
         .status(401)
         .json({ error: "Email or password is incorrect" });
+    }
+    // A correct password always succeeds, whatever the failure count —
+    // and it clears the count, so an attacker's accumulated failures do
+    // not linger after the owner signs in.
+    await clearAuthFailuresBestEffort(database, "LOGIN", input.email);
     await createSession(
       database,
       row.user.id,
       response,
       row.user.credentialVersion,
+      // B4: signing in revokes every prior session for the user, so a
+      // stolen session stops working the moment the owner signs in again.
+      { revokePriorSessions: true },
     );
     return response.json({ user: publicUser(row.user, row.organizationId) });
   } catch (error) {
@@ -743,6 +932,114 @@ router.post("/auth/logout", async (request, response, next) => {
   try {
     await clearSession(request, response);
     return response.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
+// Requires the current password, bumps credentialVersion and revokes
+// every session (including the one making the request), so a password
+// change made after a suspected theft signs every device out — the user
+// signs in again with the new password. A wrong current password is
+// charged to the per-account failure bucket exactly like a wrong login
+// password (Task 7), so a stolen session cannot be used to brute-force
+// the current password; a correct current password always succeeds,
+// whatever the failure count.
+router.post("/auth/change-password", async (request, response, next) => {
+  try {
+    const auth = await readSession(request);
+    if (!auth)
+      return response.status(401).json({ error: "Authentication required" });
+    const input = changePasswordSchema.parse(request.body);
+    const database = requireDb();
+    await rateLimitAuthRequest(
+      database,
+      request,
+      auth.email,
+      "CHANGE_PASSWORD",
+      "ip-only",
+    );
+    const [user] = await database
+      .select({ id: users.id, passwordHash: users.passwordHash })
+      .from(users)
+      .where(eq(users.id, auth.userId))
+      .limit(1);
+    if (!user || !verifyPassword(input.currentPassword, user.passwordHash)) {
+      if (user)
+        await recordFailedAuthAttempt(
+          database,
+          request,
+          auth.email,
+          "CHANGE_PASSWORD",
+        );
+      return response
+        .status(401)
+        .json({ error: "Current password is incorrect" });
+    }
+    await clearAuthFailuresBestEffort(
+      database,
+      "CHANGE_PASSWORD",
+      auth.email,
+    );
+    const changedAt = new Date();
+    await database.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({
+          passwordHash: hashPassword(input.password),
+          credentialVersion: sql`${users.credentialVersion} + 1`,
+          updatedAt: changedAt,
+        })
+        .where(eq(users.id, auth.userId));
+      await tx
+        .delete(authSessions)
+        .where(eq(authSessions.userId, auth.userId));
+    });
+    await clearSession(request, response);
+    return response.json({
+      message: "Password changed. Sign in with your new password.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Prompt J Run 2 follow-up, Task 8 (B4) — list the caller's live
+// sessions. Token hashes are never returned; `current` marks the session
+// this request presented. Deliberately NOT rate-limited: it reads only
+// the caller's own rows and creates nothing.
+router.get("/auth/sessions", async (request, response, next) => {
+  try {
+    const auth = await readSession(request);
+    if (!auth)
+      return response.status(401).json({ error: "Authentication required" });
+    const database = requireDb();
+    const sessions = await listUserSessions(
+      database,
+      auth.userId,
+      request.cookies?.[SESSION_COOKIE],
+    );
+    return response.json({ sessions });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Prompt J Run 2 follow-up, Task 8 (B4) — "log out everywhere": revoke
+// every session for the caller, including the one making the request,
+// and clear the presented cookie. Deliberately NOT rate-limited (same
+// reasoning as /auth/logout): it only ever touches the caller's own
+// sessions. A single-session logout stays on /auth/logout.
+router.post("/auth/sessions/revoke-all", async (request, response, next) => {
+  try {
+    const auth = await readSession(request);
+    if (!auth)
+      return response.status(401).json({ error: "Authentication required" });
+    const database = requireDb();
+    await revokeUserSessions(database, auth.userId);
+    await clearSession(request, response);
+    return response.json({ message: "Signed out on all devices." });
   } catch (error) {
     return next(error);
   }

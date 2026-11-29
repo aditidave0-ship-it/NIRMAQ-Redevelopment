@@ -331,6 +331,9 @@ export async function testAuthDelivery(origin: string): Promise<number> {
       "resend becomes available when the persisted cooldown expires",
     );
     checks++;
+    // Prompt J Run 2 follow-up, Task 7 (B1) — a resend re-sends the
+    // EXISTING live code instead of rotating it: the code already in the
+    // inbox keeps working, and the token row survives the resend.
     assert.equal(
       (
         await db
@@ -338,30 +341,26 @@ export async function testAuthDelivery(origin: string): Promise<number> {
           .from(authTokens)
           .where(eq(authTokens.id, pendingTokens[0].id))
       ).length,
-      0,
+      1,
+      "a resend of a live token keeps its row",
     );
     checks++;
     const replacementCode = deliveredToken(pending.email, "verify");
-    if (firstVerification !== replacementCode) {
-      assert.equal(
-        (
-          await request("/auth/verify-email", {
-            email: pending.email,
-            otp: firstVerification,
-          })
-        ).status,
-        400,
-      );
-      checks++;
-    }
+    assert.equal(
+      replacementCode,
+      firstVerification,
+      "a resend re-sends the same code",
+    );
+    checks++;
     assert.equal(
       (
         await request("/auth/verify-email", {
           email: pending.email,
-          otp: deliveredToken(pending.email, "verify"),
+          otp: firstVerification,
         })
       ).status,
       200,
+      "the code from the first email still verifies after a resend",
     );
     checks++;
 

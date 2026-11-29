@@ -122,6 +122,23 @@ export async function testSandboxAndEmail(
         .status,
       200,
     );
+    // Prompt J Run 2 follow-up, Task 4 (F4): the public product listing
+    // must not leak the internal approvalReference (or any other internal
+    // column). It returns only code, name, amountMinor, currency.
+    const listed = (
+      (await (
+        await request("/billing/products", "GET", societyCookie)
+      ).json()) as any
+    ).products;
+    equal(listed.length, 1);
+    equal(listed[0].code, product.code);
+    equal(listed[0].name, product.name);
+    equal(listed[0].amountMinor, product.amountMinor);
+    equal(listed[0].currency, product.currency);
+    equal("approvalReference" in listed[0], false);
+    equal("active" in listed[0], false);
+    equal("createdAt" in listed[0], false);
+    equal("updatedAt" in listed[0], false);
     const key = "TEST_ONLY_IDEMPOTENCY_0001";
     equal(
       (

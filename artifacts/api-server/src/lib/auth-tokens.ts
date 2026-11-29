@@ -2,7 +2,6 @@ import {
   createHash,
   createHmac,
   randomBytes,
-  randomInt,
   timingSafeEqual,
 } from "node:crypto";
 
@@ -44,17 +43,68 @@ export function hashEmailOtp(
     .digest("hex");
 }
 
+// Prompt J Run 2 follow-up, Task 7 (B1) — the verification code is
+// deterministic per (user, expiry), not random per issue.
+//
+// Why: the code is stored only as an irreversible HMAC hash, so a resend
+// cannot recover the code that is already in the user's inbox — unless the
+// code can be re-derived. Anchoring the derivation to the token row's
+// `expiresAt` (which is stored, and set at issue time) makes a resend of a
+// still-live token reproduce the exact code the user already has, while a
+// rotation (new row, new expiry) always yields a different code: a new
+// expiry is strictly later than the expired one it replaces, so the
+// derivation input always changes on rotation.
+//
+// Security: the derivation needs the server secret (32+ chars, never stored
+// in the database), so knowing a user id and an expiry reveals nothing.
+// Guessing is still bounded by the per-token attempt cap (5) and the
+// per-account failure bucket (10/10 min, counted only on failed OTP
+// checks). The code space is unchanged (6 digits) and verification still
+// compares against the stored HMAC hash — the derivation is only ever used
+// to (re-)produce the code for sending, never to accept one.
+export function deriveEmailOtp(
+  userId: string,
+  expiresAt: Date,
+  secret = otpSecret(),
+): string {
+  const digest = createHmac("sha256", secret)
+    .update(
+      `EMAIL_VERIFICATION_OTP:${userId}:${expiresAt.getTime()}`,
+    )
+    .digest();
+  return (digest.readUInt32BE(0) % 1_000_000).toString().padStart(6, "0");
+}
+
 export function issueEmailOtp(
   userId: string,
   now = new Date(),
   secret = otpSecret(),
 ) {
-  const otp = randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const expiresAt = new Date(now.getTime() + TOKEN_LIFETIME_MS.EMAIL_VERIFICATION);
+  // Same (user, expiry) always yields the same code — that is the reuse
+  // mechanism, not a bug. Two issues a millisecond apart get different
+  // expiries and therefore different codes.
+  const otp = deriveEmailOtp(userId, expiresAt, secret);
   return {
     otp,
     tokenHash: hashEmailOtp(userId, otp, secret),
-    expiresAt: new Date(now.getTime() + TOKEN_LIFETIME_MS.EMAIL_VERIFICATION),
+    expiresAt,
   };
+}
+
+// Reproduce the code for a still-live token row, for a resend. Returns null
+// when the row predates the deterministic format (its stored hash does not
+// match the derived code) — the caller must rotate instead of re-sending.
+// That keeps resends correct across the format change: a token issued
+// before this change keeps verifying (its hash is unchanged), but a resend
+// of it issues a fresh code rather than a code that would not verify.
+export function emailOtpForLiveToken(
+  userId: string,
+  token: { tokenHash: string; expiresAt: Date },
+  secret = otpSecret(),
+): string | null {
+  const otp = deriveEmailOtp(userId, token.expiresAt, secret);
+  return hashEmailOtp(userId, otp, secret) === token.tokenHash ? otp : null;
 }
 
 export function verifyEmailOtpHash(

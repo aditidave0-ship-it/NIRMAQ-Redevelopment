@@ -47,3 +47,31 @@ export function consentEventForEnquiry(enquiry: {
     metadata: { source: enquiry.source, reference: enquiry.reference },
   };
 }
+
+// Prompt J Run 2, F7 — consent withdrawal. A withdrawal appends a
+// WITHDRAWN event only: it never updates or deletes any row (not the
+// enquiry, not the earlier GIVEN event, not the subject's account).
+// Erasure is a separate path — K's deletion request (Option A: a verified
+// request to the admin queue, team review, legal hold documented) — and a
+// withdrawal must never be treated as one.
+export function consentWithdrawalEvent(subject: {
+  subjectType: ConsentSubjectType;
+  subjectId: string;
+  email: string;
+  purpose: ConsentPurpose;
+  reason?: string;
+}) {
+  return {
+    subjectType: subject.subjectType,
+    subjectId: subject.subjectId,
+    email: subject.email,
+    purpose: subject.purpose,
+    consentVersion: CONSENT_VERSION,
+    action: "WITHDRAWN" as const,
+    actor: "SUBJECT",
+    metadata: {
+      withdrawnVia: "consent-withdrawal-api",
+      ...(subject.reason ? { reason: subject.reason } : {}),
+    },
+  };
+}

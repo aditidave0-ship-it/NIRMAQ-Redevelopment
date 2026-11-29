@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EMAIL_OTP_MAX_ATTEMPTS,
+  deriveEmailOtp,
+  emailOtpForLiveToken,
   hashEmailOtp,
   hashAuthToken,
   issueEmailOtp,
@@ -88,5 +90,51 @@ test("password reset tokens expire after one hour and cannot be reused", () => {
       now,
     ),
     false,
+  );
+});
+
+// Prompt J Run 2 follow-up, Task 7 (B1) — the verification code is
+// deterministic per (user, expiry), so a resend of a still-live token
+// reproduces the code already in the user's inbox, while a rotation (new
+// expiry) always yields a different code.
+test("a resend of a live token reproduces its code; a rotation changes it", () => {
+  const secret = "test-secret";
+  const first = issueEmailOtp("user-123", new Date("2026-01-01T00:00:00Z"), secret);
+  // Same user, same expiry -> same code (the resend path).
+  assert.equal(
+    deriveEmailOtp("user-123", first.expiresAt, secret),
+    first.otp,
+  );
+  assert.equal(
+    emailOtpForLiveToken(
+      "user-123",
+      { tokenHash: first.tokenHash, expiresAt: first.expiresAt },
+      secret,
+    ),
+    first.otp,
+  );
+  // A different user with the same expiry gets a different code.
+  assert.notEqual(
+    deriveEmailOtp("other-user", first.expiresAt, secret),
+    first.otp,
+  );
+  // A rotation (issued after the first code expired) gets a new code.
+  const rotated = issueEmailOtp(
+    "user-123",
+    new Date("2026-01-01T00:11:00Z"),
+    secret,
+  );
+  assert.notEqual(rotated.otp, first.otp);
+  assert.equal(rotated.expiresAt.toISOString(), "2026-01-01T00:21:00.000Z");
+  // A token row from before the deterministic format (its hash does not
+  // match the derived code) reports null, so the resend path rotates
+  // instead of sending a code that would not verify.
+  assert.equal(
+    emailOtpForLiveToken(
+      "user-123",
+      { tokenHash: "0".repeat(64), expiresAt: first.expiresAt },
+      secret,
+    ),
+    null,
   );
 });

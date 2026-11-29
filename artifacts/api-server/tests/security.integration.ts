@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import express, { type ErrorRequestHandler } from "express";
 import cookieParser from "cookie-parser";
-import { and, eq, ilike } from "drizzle-orm";
+import { and, eq, ilike, isNull } from "drizzle-orm";
 import {
   engine,
   db,
@@ -18,6 +18,7 @@ import {
   enquiries,
   feasibilityRequests,
   feasibilityDocuments,
+  feasibilityStatusHistory,
 } from "./database";
 import auth from "../src/routes/auth";
 import opportunitiesRouter from "../src/routes/opportunities";
@@ -37,6 +38,7 @@ import {
   rateLimitWindowStart,
 } from "../src/lib/auth-rate-limit";
 import { testSandboxAndEmail } from "./sandbox-delivery";
+import { closeStaleDraftFeasibilityRequests } from "../src/lib/feasibility-maintenance";
 import sandboxBillingRouter from "../src/routes/sandbox-billing";
 import emailJobsRouter from "../src/routes/email-jobs";
 import { testAuthDelivery } from "./auth-delivery";
@@ -47,6 +49,7 @@ import {
   authRateLimitSubject,
   rateLimitWindowStart,
 } from "../src/lib/auth-rate-limit";
+import { pruneExpiredRateLimitBuckets } from "../src/lib/rate-limit-prune";
 import { putCalls, resetPutCalls } from "./blob-stub";
 
 const previousOtpSecret = process.env.RENOVA_AUTH_TOKEN_SECRET;
@@ -700,6 +703,33 @@ try {
     assert.equal(((await interest.json()) as any).interests.length, 1);
     checks++;
   }
+  // Prompt J Run 2 follow-up, Task 9 (B8): list endpoints are paginated.
+  // limit=1 returns at most one row with pagination metadata; offset=1
+  // skips the first row, so the second page is empty (dev has one interest).
+  const interestsPage1 = (await (
+    await request("/organizations/me/interests?limit=1", "GET", dev.cookie)
+  ).json()) as any;
+  assert.equal(interestsPage1.interests.length, 1);
+  checks++;
+  assert.equal(interestsPage1.pagination.limit, 1);
+  checks++;
+  assert.equal(interestsPage1.pagination.offset, 0);
+  checks++;
+  assert.equal(interestsPage1.pagination.returned, 1);
+  checks++;
+  const interestsPage2 = (await (
+    await request(
+      "/organizations/me/interests?limit=1&offset=1",
+      "GET",
+      dev.cookie,
+    )
+  ).json()) as any;
+  assert.equal(interestsPage2.interests.length, 0, "offset skips the row");
+  checks++;
+  assert.equal(interestsPage2.pagination.offset, 1);
+  checks++;
+  assert.equal(interestsPage2.pagination.returned, 0);
+  checks++;
   const details = {
     societyName: "TEST ONLY society",
     propertyAddress: "TEST ONLY property",
@@ -767,6 +797,20 @@ try {
     ((await (await request("/feasibility/me", "GET", b.cookie)).json()) as any)
       .requests,
     [],
+  );
+  checks++;
+  // Prompt J Run 2 follow-up, Task 9 (B8): the feasibility list is paginated.
+  // limit=1 returns at most one row, with pagination metadata.
+  const feasibilityPage = (await (
+    await request("/feasibility/me?limit=1", "GET", a.cookie)
+  ).json()) as any;
+  assert.ok(feasibilityPage.requests.length <= 1);
+  checks++;
+  assert.equal(feasibilityPage.pagination.limit, 1);
+  checks++;
+  assert.equal(
+    feasibilityPage.pagination.returned,
+    feasibilityPage.requests.length,
   );
   checks++;
   for (const actor of [a, dev, pmc]) {
@@ -1421,6 +1465,221 @@ try {
     201,
   );
   checks++;
+  // Prompt J Run 2 follow-up, Task 3 (C1) — the 20-document cap was
+  // raceable: the old count-then-insert let concurrent uploads all pass
+  // the check. Prove the reservation holds: seed 19 AVAILABLE documents,
+  // empty the burst bucket (so only the count cap can refuse), then fire
+  // 10 uploads at once — exactly 1 succeeds and the request ends at 20
+  // AVAILABLE documents, with exactly 1 more Blob object written. Under
+  // the old code the 10 would all have read 19 and inserted, ending
+  // above 20.
+  const raceFeasible = await request(
+    "/feasibility",
+    "POST",
+    d.cookie,
+    details,
+  );
+  assert.equal(raceFeasible.status, 201);
+  checks++;
+  const raceRequest = ((await raceFeasible.json()) as any).request;
+  for (let i = 1; i <= 19; i++) {
+    assert.equal(
+      (await uploadDocument(origin, d.cookie, raceRequest.id, pdf)).status,
+      201,
+      `race seed document upload ${i} of 19`,
+    );
+    checks++;
+  }
+  await db
+    .delete(authRateLimits)
+    .where(
+      and(
+        eq(authRateLimits.action, "FEASIBILITY_DOCUMENT"),
+        eq(
+          authRateLimits.subjectHash,
+          authRateLimitSubject("feasibility-request", raceRequest.id),
+        ),
+      ),
+    );
+  const racePutCallsBefore = putCalls.length;
+  const raceResults = await Promise.all(
+    Array.from({ length: 10 }, () =>
+      uploadDocument(origin, d.cookie, raceRequest.id, pdf),
+    ),
+  );
+  assert.deepEqual(
+    raceResults.map((row) => row.status).sort(),
+    [201, 429, 429, 429, 429, 429, 429, 429, 429, 429],
+    "exactly one of 10 concurrent uploads past 19 documents succeeds",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(feasibilityDocuments)
+        .where(
+          and(
+            eq(feasibilityDocuments.requestId, raceRequest.id),
+            eq(feasibilityDocuments.status, "AVAILABLE"),
+          ),
+        )
+    ).length,
+    20,
+    "concurrent uploads never leave more than 20 AVAILABLE documents",
+  );
+  checks++;
+  assert.equal(
+    putCalls.length,
+    racePutCallsBefore + 1,
+    "refused concurrent uploads write no Blob object",
+  );
+  checks++;
+  // Prompt J Run 2 follow-up, Task 11 (C4) — feasibility creation has a
+  // rate but no cap. Society q already holds 5 open DRAFTs from the L
+  // test above, so with a fresh creation bucket the next create must
+  // still be refused — by the open-request cap, not the rate — and must
+  // write no row.
+  async function clearFeasibilityCreateBucket() {
+    await db
+      .delete(authRateLimits)
+      .where(
+        and(
+          eq(authRateLimits.action, "FEASIBILITY_CREATE"),
+          eq(
+            authRateLimits.subjectHash,
+            authRateLimitSubject("organization", q.org.id),
+          ),
+        ),
+      );
+  }
+  await clearFeasibilityCreateBucket();
+  assert.equal(
+    (await request("/feasibility", "POST", q.cookie, details)).status,
+    429,
+    "a 6th open feasibility request is refused by the cap, not the rate",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(feasibilityRequests)
+        .where(eq(feasibilityRequests.societyId, qSociety.id))
+    ).length,
+    5,
+    "a cap-refused feasibility create writes no row",
+  );
+  checks++;
+  // Stale DRAFTs close automatically: backdate one of q's drafts 31 days
+  // (past the 30-day window) and run the close — exactly that draft
+  // closes, with closedAt set and a history row; the recent drafts stay.
+  const [staleCandidate] = await db
+    .select()
+    .from(feasibilityRequests)
+    .where(eq(feasibilityRequests.societyId, qSociety.id))
+    .limit(1);
+  const staleAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+  await db
+    .update(feasibilityRequests)
+    .set({ updatedAt: staleAt, createdAt: staleAt })
+    .where(eq(feasibilityRequests.id, staleCandidate.id));
+  const closedStale = await closeStaleDraftFeasibilityRequests({
+    changedByUserId: admin.id,
+  });
+  assert.equal(closedStale.length, 1, "exactly the stale draft closes");
+  checks++;
+  assert.equal(closedStale[0].id, staleCandidate.id);
+  checks++;
+  const [closedRequest] = await db
+    .select()
+    .from(feasibilityRequests)
+    .where(eq(feasibilityRequests.id, staleCandidate.id));
+  assert.equal(closedRequest.status, "CLOSED");
+  checks++;
+  assert.ok(closedRequest.closedAt);
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(feasibilityStatusHistory)
+        .where(
+          and(
+            eq(feasibilityStatusHistory.requestId, staleCandidate.id),
+            eq(feasibilityStatusHistory.toStatus, "CLOSED"),
+          ),
+        )
+    ).length,
+    1,
+    "the auto-close is recorded in the status history",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(feasibilityRequests)
+        .where(
+          and(
+            eq(feasibilityRequests.societyId, qSociety.id),
+            eq(feasibilityRequests.status, "DRAFT"),
+          ),
+        )
+    ).length,
+    4,
+    "recent drafts are not auto-closed",
+  );
+  checks++;
+  // The manual trigger is ADMIN-only and reports nothing left to close.
+  assert.equal(
+    (
+      await request(
+        "/admin/feasibility/close-stale-drafts",
+        "POST",
+        q.cookie,
+        {},
+      )
+    ).status,
+    403,
+    "a society cannot trigger the stale-draft close",
+  );
+  checks++;
+  const closeTrigger = await request(
+    "/admin/feasibility/close-stale-drafts",
+    "POST",
+    adminCookie,
+    {},
+  );
+  assert.equal(closeTrigger.status, 200);
+  checks++;
+  assert.equal(((await closeTrigger.json()) as any).closedCount, 0);
+  checks++;
+  // The closed draft freed a slot: with a fresh bucket, creating again
+  // succeeds and the society is back at 5 open requests.
+  await clearFeasibilityCreateBucket();
+  assert.equal(
+    (await request("/feasibility", "POST", q.cookie, details)).status,
+    201,
+    "closing a request frees an open-request slot",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(feasibilityRequests)
+        .where(
+          and(
+            eq(feasibilityRequests.societyId, qSociety.id),
+            eq(feasibilityRequests.status, "DRAFT"),
+          ),
+        )
+    ).length,
+    5,
+    "the society is back at 5 open requests after the freed slot is reused",
+  );
+  checks++;
   // Task 1 — the standard tier, on the mini-app (production router
   // composition, trust proxy on). Each test uses its own TEST-NET-3 client
   // IP so the per-IP buckets never leak between tests.
@@ -1464,6 +1723,9 @@ try {
   checks++;
   // Per-IP cap: seed the IP bucket to 99 for this minute and the next, so
   // the next request is the 100th (allowed) and the one after is refused.
+  // Prompt J Run 2 follow-up, Task 8 (B4): the mini-app sign-in above
+  // revoked reg.cookie (login revokes prior sessions), so these checks
+  // use miniCookie — the live session — not the revoked one.
   const cappedIp = "203.0.113.11";
   await seedRateLimitBucket(
     "STANDARD_REQUEST",
@@ -1471,13 +1733,13 @@ try {
     99,
   );
   assert.equal(
-    (await miniRequest("/auth/me", "GET", reg.cookie, undefined, cappedIp))
+    (await miniRequest("/auth/me", "GET", miniCookie, undefined, cappedIp))
       .status,
     200,
   );
   checks++;
   assert.equal(
-    (await miniRequest("/auth/me", "GET", reg.cookie, undefined, cappedIp))
+    (await miniRequest("/auth/me", "GET", miniCookie, undefined, cappedIp))
       .status,
     429,
     "the 101st request from one IP in a minute is refused",
@@ -1489,7 +1751,7 @@ try {
       await miniRequest(
         "/auth/me",
         "GET",
-        reg.cookie,
+        miniCookie,
         undefined,
         "203.0.113.12",
       )
@@ -1571,12 +1833,24 @@ try {
   );
   checks++;
   // Logout is deliberately NOT rate-limited (clearSession only deletes the
-  // presented session): three logouts in a row all succeed.
+  // presented session): three logouts in a row all succeed. Uses a fresh
+  // account's cookie: miniCookie must stay live for the global-cap check
+  // below, and a further sign-in for reg's user would revoke it
+  // (Prompt J Run 2 follow-up, Task 8 (B4) — login revokes prior
+  // sessions), so the logout test gets its own user.
+  const logoutAccount = await account("SOCIETY", 93);
   const logoutIp = "203.0.113.33";
   for (let i = 1; i <= 3; i++) {
     assert.equal(
-      (await miniRequest("/auth/logout", "POST", reg.cookie, {}, logoutIp))
-        .status,
+      (
+        await miniRequest(
+          "/auth/logout",
+          "POST",
+          logoutAccount.cookie,
+          {},
+          logoutIp,
+        )
+      ).status,
       204,
       `logout ${i} of 3`,
     );
@@ -1731,6 +2005,58 @@ try {
   // requests that create no enquiry and no email.
   assert.equal(await globalCount(), globalBefore + 20);
   checks++;
+  // Prompt J Run 2 follow-up, Task 10 (C3): the rate-limit table is pruned.
+  // An expired bucket (window started 8 days ago — older than the longest
+  // window, the 7-day PRIVACY_STATUS window from B7) is deleted; a live
+  // bucket (window started in the current hour) is kept. The prune never
+  // deletes a live bucket.
+  const pruneExpiredSubject = authRateLimitSubject(
+    "203.0.113.200",
+    "prune-expired@example.invalid",
+  );
+  const pruneLiveSubject = authRateLimitSubject(
+    "203.0.113.201",
+    "prune-live@example.invalid",
+  );
+  await db.insert(authRateLimits).values([
+    {
+      action: "LOGIN",
+      subjectHash: pruneExpiredSubject,
+      windowStartedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+      requestCount: 3,
+    },
+    {
+      action: "LOGIN",
+      subjectHash: pruneLiveSubject,
+      windowStartedAt: rateLimitWindowStart(new Date(), 60 * 60 * 1000),
+      requestCount: 2,
+    },
+  ]);
+  const pruned = await pruneExpiredRateLimitBuckets(db);
+  assert.equal(pruned.deleted, 1, "the prune deletes only the expired bucket");
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(authRateLimits)
+        .where(eq(authRateLimits.subjectHash, pruneExpiredSubject))
+    ).length,
+    0,
+    "the expired bucket is gone",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(authRateLimits)
+        .where(eq(authRateLimits.subjectHash, pruneLiveSubject))
+    ).length,
+    1,
+    "the live bucket is kept",
+  );
+  checks++;
   checks += await testSandboxAndEmail(
     origin,
     a.cookie,
@@ -1754,6 +2080,836 @@ try {
   );
   checks++;
   assert.equal((await request("/auth/me", "GET", a.cookie)).status, 401);
+  checks++;
+  // Prompt J Run 2 follow-up, Tasks 7+8 (B1/B4) — per-account failure
+  // counting, OTP / reset-token survival, session rotation.
+  // Each scenario uses its own TEST-NET-3 client IP (X-Forwarded-For;
+  // the app trusts one proxy hop) so the per-IP buckets never leak
+  // between scenarios or into the shared 127.0.0.1 bucket the rest of
+  // the suite uses.
+  async function requestAs(
+    path: string,
+    method: string,
+    cookie: string,
+    body: unknown,
+    ip: string,
+  ) {
+    return fetch(origin + "/api" + path, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        cookie,
+        "x-forwarded-for": ip,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+  function cookieOf(response: {
+    headers: { get(name: string): string | null };
+  }): string {
+    const header = response.headers.get("set-cookie");
+    assert.ok(header, "sign-in must set a session cookie");
+    return header.split(";")[0];
+  }
+  async function verifiedUser(email: string, password: string) {
+    const [user] = await db
+      .insert(users)
+      .values({
+        email,
+        displayName: `TEST ONLY ${email}`,
+        role: "SOCIETY",
+        passwordHash: hashPassword(password),
+        emailVerifiedAt: new Date(),
+      })
+      .returning();
+    return user;
+  }
+  async function unverifiedUserWithOtp(email: string) {
+    const [user] = await db
+      .insert(users)
+      .values({
+        email,
+        displayName: `TEST ONLY ${email}`,
+        role: "SOCIETY",
+        passwordHash: hashPassword("victim-password-test"),
+        isActive: false,
+      })
+      .returning();
+    const issued = issueEmailOtp(user.id);
+    await db.insert(authTokens).values({
+      userId: user.id,
+      purpose: "EMAIL_VERIFICATION",
+      tokenHash: issued.tokenHash,
+      expiresAt: issued.expiresAt,
+    });
+    return { user, otp: issued.otp };
+  }
+  async function seedAccountBucket(
+    action: string,
+    email: string,
+    count: number,
+    windowMs: number,
+  ) {
+    // Seed the current window and the next, so the test survives a
+    // window-boundary rollover between seeding and requesting.
+    const now = new Date();
+    for (const offset of [0, windowMs]) {
+      await db
+        .insert(authRateLimits)
+        .values({
+          action,
+          subjectHash: authRateLimitSubject("account", email),
+          windowStartedAt: rateLimitWindowStart(
+            new Date(now.getTime() + offset),
+            windowMs,
+          ),
+          requestCount: count,
+        })
+        .onConflictDoUpdate({
+          target: [
+            authRateLimits.action,
+            authRateLimits.subjectHash,
+            authRateLimits.windowStartedAt,
+          ],
+          set: { requestCount: count },
+        });
+    }
+  }
+  // B1 — login: 10 bad logins against a victim's email do not lock the
+  // victim out; the 11th bad login is refused; the victim's correct
+  // password still signs in and clears the failure count.
+  const v1 = await verifiedUser(
+    "b1-victim-login@example.invalid",
+    "victim-password-test",
+  );
+  const loginAttackerIp = "203.0.113.51";
+  const loginVictimIp = "203.0.113.52";
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/login",
+          "POST",
+          "",
+          { email: v1.email, password: "wrong-password" },
+          loginAttackerIp,
+        )
+      ).status,
+      401,
+      `bad login ${i} of 10 against the victim's email`,
+    );
+    checks++;
+  }
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: v1.email, password: "wrong-password" },
+        loginAttackerIp,
+      )
+    ).status,
+    429,
+    "the 11th bad login is refused",
+  );
+  checks++;
+  const v1Login = await requestAs(
+    "/auth/login",
+    "POST",
+    "",
+    { email: v1.email, password: "victim-password-test" },
+    loginVictimIp,
+  );
+  assert.equal(
+    v1Login.status,
+    200,
+    "the victim signs in after 10 bad logins against their email",
+  );
+  checks++;
+  const v1Cookie = cookieOf(v1Login);
+  assert.equal((await request("/auth/me", "GET", v1Cookie)).status, 200);
+  checks++;
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: v1.email, password: "wrong-password" },
+        loginAttackerIp,
+      )
+    ).status,
+    401,
+    "a bad login after the victim's sign-in is a 401 again (count cleared)",
+  );
+  checks++;
+  // B1 — a bad login against an UNKNOWN email charges no per-account
+  // bucket: there is no credential to fail against.
+  const unknownEmail = "b1-unknown@example.invalid";
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/login",
+          "POST",
+          "",
+          { email: unknownEmail, password: "wrong-password" },
+          loginAttackerIp,
+        )
+      ).status,
+      401,
+      `bad login ${i} of 10 against an unknown email`,
+    );
+    checks++;
+  }
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(authRateLimits)
+        .where(
+          and(
+            eq(authRateLimits.action, "LOGIN"),
+            eq(
+              authRateLimits.subjectHash,
+              authRateLimitSubject("account", unknownEmail),
+            ),
+          ),
+        )
+    ).length,
+    0,
+    "unknown emails leave no per-account failure bucket",
+  );
+  checks++;
+  // B1 — CAPTCHA hook: with the flag on, the 5th failure (the threshold)
+  // is refused with 429 instead of 401; with the flag off again the
+  // victim signs in with the right password.
+  const v2 = await verifiedUser(
+    "b1-victim-challenge@example.invalid",
+    "victim-password-test",
+  );
+  const challengeIp = "203.0.113.53";
+  const previousChallengeEnabled = process.env.RENOVA_AUTH_CHALLENGE_ENABLED;
+  process.env.RENOVA_AUTH_CHALLENGE_ENABLED = "true";
+  try {
+    for (let i = 1; i <= 4; i++) {
+      assert.equal(
+        (
+          await requestAs(
+            "/auth/login",
+            "POST",
+            "",
+            { email: v2.email, password: "wrong-password" },
+            challengeIp,
+          )
+        ).status,
+        401,
+        `bad login ${i} of 4 below the challenge threshold`,
+      );
+      checks++;
+    }
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/login",
+          "POST",
+          "",
+          { email: v2.email, password: "wrong-password" },
+          challengeIp,
+        )
+      ).status,
+      429,
+      "the 5th bad login requires a challenge",
+    );
+    checks++;
+  } finally {
+    if (previousChallengeEnabled === undefined)
+      delete process.env.RENOVA_AUTH_CHALLENGE_ENABLED;
+    else process.env.RENOVA_AUTH_CHALLENGE_ENABLED = previousChallengeEnabled;
+  }
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: v2.email, password: "victim-password-test" },
+        "203.0.113.54",
+      )
+    ).status,
+    200,
+    "the victim signs in once the challenge flag is off again",
+  );
+  checks++;
+  // B1 — resend / forgot scenarios need the email provider on. Intercept
+  // Resend the same way testAuthDelivery does: the provider is switched
+  // on with a test-only key and fetch is stubbed for api.resend.com, so
+  // no test email ever leaves the process.
+  const emailEnvKeys = [
+    "RENOVA_EMAIL_PROVIDER",
+    "RESEND_API_KEY",
+    "RENOVA_APP_URL",
+    "RENOVA_EMAIL_FROM",
+  ] as const;
+  const previousEmailEnv = Object.fromEntries(
+    emailEnvKeys.map((key) => [key, process.env[key]]),
+  );
+  process.env.RENOVA_EMAIL_PROVIDER = "resend";
+  process.env.RESEND_API_KEY = "TEST-ONLY-no-real-provider-key";
+  process.env.RENOVA_APP_URL = "https://qa.example.invalid";
+  process.env.RENOVA_EMAIL_FROM = "TEST ONLY <no-mail@example.invalid>";
+  const nativeFetchB1 = globalThis.fetch;
+  const sentMail: Array<{ to: string[]; text: string }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (url === "https://api.resend.com/emails") {
+      sentMail.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "TEST-ONLY-delivery" });
+    }
+    return nativeFetchB1(input, init);
+  };
+  try {
+    const emailedCode = (email: string): string => {
+      const message = [...sentMail]
+        .reverse()
+        .find(
+          (row) =>
+            row.to.includes(email) &&
+            /verification code is \d{6}/.test(row.text),
+        );
+      assert.ok(message, `a verification email must reach ${email}`);
+      return message.text.match(/verification code is (\d{6})/)![1];
+    };
+    const emailedResetToken = (email: string): string => {
+      const message = [...sentMail]
+        .reverse()
+        .find(
+          (row) => row.to.includes(email) && row.text.includes("#reset="),
+        );
+      assert.ok(message, `a reset email must reach ${email}`);
+      const link = message.text.match(/https:\/\/\S+/)?.[0];
+      assert.ok(link);
+      return decodeURIComponent(
+        new URL(link).hash.slice("#reset=".length),
+      );
+    };
+    // B1 — OTP: 10 wrong codes (5 + 5 across two codes, each code's own
+    // attempt cap is 5) do not lock the victim out — the victim's fresh
+    // code still verifies. The old pre-check design would refuse this
+    // 11th verification attempt with 429.
+    const v3 = await unverifiedUserWithOtp("b1-victim-otp@example.invalid");
+    const otpAttackerIp = "203.0.113.61";
+    const wrongOtp = v3.otp === "000000" ? "000001" : "000000";
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(
+        (
+          await requestAs(
+            "/auth/verify-email",
+            "POST",
+            "",
+            { email: v3.user.email, otp: wrongOtp },
+            otpAttackerIp,
+          )
+        ).status,
+        400,
+        `wrong code ${i} of 5 against the first code`,
+      );
+      checks++;
+    }
+    // The first code is attempt-exhausted, so a resend rotates to a
+    // fresh code (the 60 s cooldown is backdated past, as in the
+    // delivery suite).
+    await db
+      .update(authTokens)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(authTokens.userId, v3.user.id));
+    sentMail.length = 0;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/resend-verification",
+          "POST",
+          "",
+          { email: v3.user.email },
+          "203.0.113.62",
+        )
+      ).status,
+      202,
+    );
+    checks++;
+    assert.equal(sentMail.length, 1);
+    checks++;
+    const secondCode = emailedCode(v3.user.email);
+    assert.notEqual(
+      secondCode,
+      v3.otp,
+      "an exhausted code rotates on resend",
+    );
+    checks++;
+    const secondWrongOtp = secondCode === "000000" ? "000001" : "000000";
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(
+        (
+          await requestAs(
+            "/auth/verify-email",
+            "POST",
+            "",
+            { email: v3.user.email, otp: secondWrongOtp },
+            otpAttackerIp,
+          )
+        ).status,
+        400,
+        `wrong code ${i} of 5 against the second code`,
+      );
+      checks++;
+    }
+    await db
+      .update(authTokens)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(authTokens.userId, v3.user.id));
+    sentMail.length = 0;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/resend-verification",
+          "POST",
+          "",
+          { email: v3.user.email },
+          "203.0.113.62",
+        )
+      ).status,
+      202,
+    );
+    checks++;
+    const thirdCode = emailedCode(v3.user.email);
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/verify-email",
+          "POST",
+          "",
+          { email: v3.user.email, otp: thirdCode },
+          "203.0.113.63",
+        )
+      ).status,
+      200,
+      "the victim verifies with a fresh code after 10 wrong guesses",
+    );
+    checks++;
+    // B1 — seeded-bucket proof for OTP: with the per-account bucket
+    // already at its limit, a wrong code is refused (429) but the right
+    // code still verifies (200).
+    const v3b = await unverifiedUserWithOtp("b1-victim-seed@example.invalid");
+    await seedAccountBucket(
+      "VERIFY_EMAIL",
+      v3b.user.email,
+      10,
+      10 * 60 * 1000,
+    );
+    const v3bWrongOtp = v3b.otp === "000000" ? "000001" : "000000";
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/verify-email",
+          "POST",
+          "",
+          { email: v3b.user.email, otp: v3bWrongOtp },
+          "203.0.113.64",
+        )
+      ).status,
+      429,
+      "a wrong code past a full failure bucket is refused",
+    );
+    checks++;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/verify-email",
+          "POST",
+          "",
+          { email: v3b.user.email, otp: v3b.otp },
+          "203.0.113.65",
+        )
+      ).status,
+      200,
+      "the right code verifies despite a full failure bucket",
+    );
+    checks++;
+    // B1 — resend reuse: a resend of a still-live code re-sends the
+    // SAME code, keeps exactly one live token, and the code from the
+    // first email still verifies.
+    const v4 = await unverifiedUserWithOtp("b1-victim-resend@example.invalid");
+    await db
+      .update(authTokens)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(eq(authTokens.userId, v4.user.id));
+    sentMail.length = 0;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/resend-verification",
+          "POST",
+          "",
+          { email: v4.user.email },
+          "203.0.113.66",
+        )
+      ).status,
+      202,
+    );
+    checks++;
+    assert.equal(sentMail.length, 1);
+    checks++;
+    assert.equal(
+      emailedCode(v4.user.email),
+      v4.otp,
+      "a resend re-sends the same code",
+    );
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(authTokens)
+          .where(
+            and(
+              eq(authTokens.userId, v4.user.id),
+              eq(authTokens.purpose, "EMAIL_VERIFICATION"),
+              isNull(authTokens.usedAt),
+            ),
+          )
+      ).length,
+      1,
+      "a resend of a live code keeps exactly one live token",
+    );
+    checks++;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/verify-email",
+          "POST",
+          "",
+          { email: v4.user.email, otp: v4.otp },
+          "203.0.113.67",
+        )
+      ).status,
+      200,
+      "the code from the first email still verifies after a resend",
+    );
+    checks++;
+    // B1 — forgot-password: a second forgot issues a second link but
+    // the FIRST link still resets the password; using it consumes every
+    // live reset link for the user.
+    const r = await verifiedUser(
+      "b1-victim-reset@example.invalid",
+      "victim-password-test",
+    );
+    sentMail.length = 0;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/forgot-password",
+          "POST",
+          "",
+          { email: r.email },
+          "203.0.113.68",
+        )
+      ).status,
+      202,
+    );
+    checks++;
+    assert.equal(sentMail.length, 1);
+    checks++;
+    const resetToken1 = emailedResetToken(r.email);
+    await db
+      .update(authTokens)
+      .set({ createdAt: new Date(Date.now() - 61_000) })
+      .where(
+        and(
+          eq(authTokens.userId, r.id),
+          eq(authTokens.purpose, "PASSWORD_RESET"),
+        ),
+      );
+    sentMail.length = 0;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/forgot-password",
+          "POST",
+          "",
+          { email: r.email },
+          "203.0.113.69",
+        )
+      ).status,
+      202,
+    );
+    checks++;
+    const resetToken2 = emailedResetToken(r.email);
+    assert.notEqual(resetToken2, resetToken1, "the second forgot issues a new link");
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(authTokens)
+          .where(
+            and(
+              eq(authTokens.userId, r.id),
+              eq(authTokens.purpose, "PASSWORD_RESET"),
+              isNull(authTokens.usedAt),
+            ),
+          )
+      ).length,
+      2,
+      "both reset links stay live after a second forgot",
+    );
+    checks++;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/reset-password",
+          "POST",
+          "",
+          { token: resetToken1, password: "reset-password-test" },
+          "203.0.113.70",
+        )
+      ).status,
+      200,
+      "the first reset link still works after a second forgot",
+    );
+    checks++;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/reset-password",
+          "POST",
+          "",
+          { token: resetToken2, password: "another-password-test" },
+          "203.0.113.70",
+        )
+      ).status,
+      400,
+      "using one reset link consumes the other",
+    );
+    checks++;
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/login",
+          "POST",
+          "",
+          { email: r.email, password: "reset-password-test" },
+          "203.0.113.70",
+        )
+      ).status,
+      200,
+      "the reset password signs in",
+    );
+    checks++;
+  } finally {
+    globalThis.fetch = nativeFetchB1;
+    for (const key of emailEnvKeys) {
+      if (previousEmailEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = previousEmailEnv[key];
+    }
+  }
+  // B4 — session rotation: signing in again invalidates the earlier
+  // session, and the session list shows only the new one.
+  const s = await verifiedUser(
+    "b4-victim-login@example.invalid",
+    "victim-password-test",
+  );
+  const firstLogin = await requestAs(
+    "/auth/login",
+    "POST",
+    "",
+    { email: s.email, password: "victim-password-test" },
+    "203.0.113.71",
+  );
+  assert.equal(firstLogin.status, 200);
+  checks++;
+  const cookie1 = cookieOf(firstLogin);
+  assert.equal((await request("/auth/me", "GET", cookie1)).status, 200);
+  checks++;
+  const list1 = await request("/auth/sessions", "GET", cookie1);
+  assert.equal(list1.status, 200);
+  checks++;
+  const sessions1 = ((await list1.json()) as any).sessions;
+  assert.equal(sessions1.length, 1, "one live session after the first sign-in");
+  checks++;
+  assert.equal(sessions1[0].current, true);
+  checks++;
+  assert.equal(
+    "tokenHash" in sessions1[0],
+    false,
+    "the session list never exposes token hashes",
+  );
+  checks++;
+  const secondLogin = await requestAs(
+    "/auth/login",
+    "POST",
+    "",
+    { email: s.email, password: "victim-password-test" },
+    "203.0.113.72",
+  );
+  assert.equal(secondLogin.status, 200);
+  checks++;
+  const cookie2 = cookieOf(secondLogin);
+  assert.equal(
+    (await request("/auth/me", "GET", cookie1)).status,
+    401,
+    "the first session is dead after a second sign-in",
+  );
+  checks++;
+  assert.equal((await request("/auth/me", "GET", cookie2)).status, 200);
+  checks++;
+  assert.equal(
+    ((await (await request("/auth/sessions", "GET", cookie2)).json()) as any)
+      .sessions.length,
+    1,
+    "only the new session survives a second sign-in",
+  );
+  checks++;
+  // B4 — log out everywhere: the calling session dies too, and a fresh
+  // sign-in still works afterwards.
+  assert.equal(
+    (await request("/auth/sessions/revoke-all", "POST", cookie2, {})).status,
+    200,
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/me", "GET", cookie2)).status,
+    401,
+    "revoke-all kills the session that called it",
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/sessions", "GET", cookie2)).status,
+    401,
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/sessions/revoke-all", "POST", "", {})).status,
+    401,
+    "revoke-all without a session is refused",
+  );
+  checks++;
+  const thirdLogin = await requestAs(
+    "/auth/login",
+    "POST",
+    "",
+    { email: s.email, password: "victim-password-test" },
+    "203.0.113.73",
+  );
+  assert.equal(thirdLogin.status, 200);
+  checks++;
+  const cookie3 = cookieOf(thirdLogin);
+  // B4 — logged-in password change: a wrong current password is refused
+  // (and does not sign the user out); 10 wrong attempts spend the
+  // budget and the 11th is refused; the right current password still
+  // changes it, revokes the calling session, and only the new password
+  // signs in afterwards.
+  assert.equal(
+    (
+      await request(
+        "/auth/change-password",
+        "POST",
+        cookie3,
+        { currentPassword: "wrong-password", password: "new-password-test" },
+      )
+    ).status,
+    401,
+    "a wrong current password is refused",
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/me", "GET", cookie3)).status,
+    200,
+    "a wrong current password does not sign the user out",
+  );
+  checks++;
+  for (let i = 2; i <= 10; i++) {
+    assert.equal(
+      (
+        await request(
+          "/auth/change-password",
+          "POST",
+          cookie3,
+          { currentPassword: "wrong-password", password: "new-password-test" },
+        )
+      ).status,
+      401,
+      `wrong current password ${i} of 10`,
+    );
+    checks++;
+  }
+  assert.equal(
+    (
+      await request(
+        "/auth/change-password",
+        "POST",
+        cookie3,
+        { currentPassword: "wrong-password", password: "new-password-test" },
+      )
+    ).status,
+    429,
+    "the 11th wrong current password is refused",
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        "/auth/change-password",
+        "POST",
+        cookie3,
+        {
+          currentPassword: "victim-password-test",
+          password: "new-password-test",
+        },
+      )
+    ).status,
+    200,
+    "the right current password changes it despite the spent budget",
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/me", "GET", cookie3)).status,
+    401,
+    "a password change revokes the session that made it",
+  );
+  checks++;
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: s.email, password: "victim-password-test" },
+        "203.0.113.74",
+      )
+    ).status,
+    401,
+    "the old password no longer signs in",
+  );
+  checks++;
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: s.email, password: "new-password-test" },
+        "203.0.113.74",
+      )
+    ).status,
+    200,
+    "the new password signs in",
+  );
   checks++;
   console.log(
     `PASS: ${checks} database-backed auth/draft/authorization assertions (isolated PostgreSQL/PGlite).`,

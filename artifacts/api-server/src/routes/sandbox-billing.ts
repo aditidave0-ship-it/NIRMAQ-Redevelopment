@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "@workspace/api-zod";
 import {
   sandboxOrders,
@@ -15,6 +15,7 @@ import {
   sandboxProviderRequest,
   validWebhookSignature,
 } from "../lib/sandbox-payment";
+import { parseListPagination } from "../lib/pagination";
 
 const router: IRouter = Router();
 const productSchema = z.object({
@@ -68,10 +69,18 @@ router.get(
   async (_req, res, next) => {
     try {
       sandboxPaymentConfig();
+      // Prompt J Run 2 follow-up, Task 4 (F4): select only the public
+      // fields the client needs. The unscoped .select() returned every
+      // column, including the internal approvalReference.
       return res.json({
         mode: "SANDBOX",
         products: await getDb()
-          .select()
+          .select({
+            code: sandboxProducts.code,
+            name: sandboxProducts.name,
+            amountMinor: sandboxProducts.amountMinor,
+            currency: sandboxProducts.currency,
+          })
           .from(sandboxProducts)
           .where(eq(sandboxProducts.active, true)),
       });
@@ -212,12 +221,20 @@ router.get(
   async (req, res, next) => {
     try {
       sandboxPaymentConfig();
+      // Prompt J Run 2 follow-up, Task 9 (B8): paginate — no list endpoint
+      // returns an unbounded payload.
+      const pagination = parseListPagination(req.query);
+      const orders = await getDb()
+        .select()
+        .from(sandboxOrders)
+        .where(eq(sandboxOrders.organizationId, req.auth!.organizationId!))
+        .orderBy(desc(sandboxOrders.createdAt))
+        .limit(pagination.limit)
+        .offset(pagination.offset);
       return res.json({
         mode: "SANDBOX",
-        orders: await getDb()
-          .select()
-          .from(sandboxOrders)
-          .where(eq(sandboxOrders.organizationId, req.auth!.organizationId!)),
+        orders,
+        pagination: { ...pagination, returned: orders.length },
       });
     } catch (e) {
       return next(e);

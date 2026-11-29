@@ -358,6 +358,98 @@ try {
   );
   checks++;
 
+  // --- Prompt J Run 2, C2: a duplicate submission is neutral — same
+  // shape as a fresh submission — and never rotates the victim's token --
+  const c2Email = "c2-requester@example.invalid";
+  const c2Submit = await request("/privacy/requests", "POST", "", {
+    email: c2Email,
+    type: "ACCESS",
+    details: "TEST ONLY C2 oracle probe target",
+  });
+  assert.equal(c2Submit.status, 202);
+  checks++;
+  const c2Submitted = (await c2Submit.json()) as any;
+  assert.equal(c2Submitted.status, "IDENTITY_PENDING");
+  checks++;
+  const c2Token = privacyVerificationToken(c2Email);
+  assert.equal(c2Token.reference, c2Submitted.reference);
+  checks++;
+  const [c2Before] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.reference, c2Submitted.reference));
+  assert.ok(c2Before.verificationTokenHash);
+  checks++;
+  const c2EmailCount = () =>
+    sent.filter(
+      (row) =>
+        row.to.includes(c2Email) && row.text.includes("/privacy?reference="),
+    ).length;
+  assert.equal(c2EmailCount(), 1);
+  checks++;
+  // Probing the same email + type: exactly the fresh-submission shape —
+  // same reference, IDENTITY_PENDING, same message — whatever the real
+  // state is.
+  const c2Duplicate = await request("/privacy/requests", "POST", "", {
+    email: c2Email,
+    type: "ACCESS",
+  });
+  assert.equal(c2Duplicate.status, 202);
+  checks++;
+  const c2DuplicateBody = (await c2Duplicate.json()) as any;
+  assert.equal(c2DuplicateBody.reference, c2Submitted.reference);
+  checks++;
+  assert.equal(c2DuplicateBody.status, "IDENTITY_PENDING");
+  checks++;
+  assert.equal(
+    c2DuplicateBody.message,
+    "Check your email to verify this request",
+  );
+  checks++;
+  // The victim's token is untouched: same hash, same expiry, no extra
+  // email, no attempts recorded.
+  const [c2After] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.reference, c2Submitted.reference));
+  assert.equal(c2After.verificationTokenHash, c2Before.verificationTokenHash);
+  checks++;
+  assert.equal(
+    c2After.verificationExpiresAt?.getTime(),
+    c2Before.verificationExpiresAt?.getTime(),
+  );
+  checks++;
+  assert.equal(c2After.verificationAttempts, 0);
+  checks++;
+  assert.equal(c2EmailCount(), 1);
+  checks++;
+  // The original token still verifies — it was never rotated.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${c2Token.reference}/verify`,
+        "POST",
+        "",
+        { token: c2Token.token },
+      )
+    ).status,
+    200,
+  );
+  checks++;
+  // And a duplicate against the now-SUBMITTED request still answers the
+  // neutral IDENTITY_PENDING wording — the real status never leaks.
+  const c2DuplicateVerified = await request("/privacy/requests", "POST", "", {
+    email: c2Email,
+    type: "ACCESS",
+  });
+  assert.equal(c2DuplicateVerified.status, 202);
+  checks++;
+  assert.equal(
+    ((await c2DuplicateVerified.json()) as any).status,
+    "IDENTITY_PENDING",
+  );
+  checks++;
+
   // --- Admin queue: RBAC, workflow, invalid transitions ------------------
   assert.equal((await request("/admin/privacy-requests", "GET")).status, 401);
   checks++;
@@ -429,6 +521,271 @@ try {
     ).status,
     409,
   );
+  checks++;
+
+  // --- Prompt J Run 2, B7: status token — 7-day TTL, rotation on use,
+  // per-token attempt cap, dual-control admin verification ---------------
+  const admin2 = await account("ADMIN", 2);
+  const b7Email = "b7-requester@example.invalid";
+  assert.equal(
+    (
+      await request("/privacy/requests", "POST", "", {
+        email: b7Email,
+        type: "ACCESS",
+        details: "TEST ONLY B7 status token",
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  const b7Verified = privacyVerificationToken(b7Email);
+  const b7Verify = await request(
+    `/privacy/requests/${b7Verified.reference}/verify`,
+    "POST",
+    "",
+    { token: b7Verified.token },
+  );
+  assert.equal(b7Verify.status, 200);
+  checks++;
+  const b7Token1 = ((await b7Verify.json()) as any).statusToken;
+  assert.equal(typeof b7Token1, "string");
+  checks++;
+  // A status read in the header works — and ROTATES the token.
+  const b7Status1 = await request(
+    `/privacy/requests/${b7Verified.reference}/status`,
+    "GET",
+    "",
+    undefined,
+    { "x-privacy-status-token": b7Token1 },
+  );
+  assert.equal(b7Status1.status, 200);
+  checks++;
+  const b7Token2 = ((await b7Status1.json()) as any).statusToken;
+  assert.equal(typeof b7Token2, "string");
+  checks++;
+  assert.notEqual(b7Token2, b7Token1);
+  checks++;
+  // The old token is dead from here on.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Verified.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": b7Token1 },
+      )
+    ).status,
+    401,
+  );
+  checks++;
+  // The deprecated ?token= form still works — and rotates too.
+  const b7Status2 = await request(
+    `/privacy/requests/${b7Verified.reference}/status?token=${b7Token2}`,
+    "GET",
+  );
+  assert.equal(b7Status2.status, 200);
+  checks++;
+  const b7Token3 = ((await b7Status2.json()) as any).statusToken;
+  assert.notEqual(b7Token3, b7Token2);
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Verified.reference}/status?token=${b7Token2}`,
+        "GET",
+      )
+    ).status,
+    401,
+  );
+  checks++;
+  // Per-token attempt cap: 10 wrong guesses against one token value are
+  // 401s; the 11th is a 429 (a fresh wrong value gets its own budget).
+  const b7Wrong = "1".repeat(64);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.equal(
+      (
+        await request(
+          `/privacy/requests/${b7Verified.reference}/status`,
+          "GET",
+          "",
+          undefined,
+          { "x-privacy-status-token": b7Wrong },
+        )
+      ).status,
+      401,
+    );
+    checks++;
+  }
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Verified.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": b7Wrong },
+      )
+    ).status,
+    429,
+  );
+  checks++;
+  // The real token still works after the wrong-value cap tripped.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Verified.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": b7Token3 },
+      )
+    ).status,
+    200,
+  );
+  checks++;
+  // A token issued under the old 90-day TTL stops working 7 days after
+  // verification, even though its stored expiry is 30 days out.
+  const b7OldEmail = "b7-old-token@example.invalid";
+  assert.equal(
+    (
+      await request("/privacy/requests", "POST", "", {
+        email: b7OldEmail,
+        type: "ACCESS",
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  const b7Old = privacyVerificationToken(b7OldEmail);
+  const b7OldVerify = await request(
+    `/privacy/requests/${b7Old.reference}/verify`,
+    "POST",
+    "",
+    { token: b7Old.token },
+  );
+  assert.equal(b7OldVerify.status, 200);
+  checks++;
+  const b7OldToken = ((await b7OldVerify.json()) as any).statusToken;
+  const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  const thirtyDaysOut = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  await db
+    .update(privacyRequests)
+    .set({
+      verificationUsedAt: eightDaysAgo,
+      statusTokenExpiresAt: thirtyDaysOut,
+    })
+    .where(eq(privacyRequests.reference, b7Old.reference));
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Old.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": b7OldToken },
+      )
+    ).status,
+    401,
+  );
+  checks++;
+  // Dual control: one admin alone cannot verify, even with a note.
+  const b7DualEmail = "b7-dual@example.invalid";
+  assert.equal(
+    (
+      await request("/privacy/requests", "POST", "", {
+        email: b7DualEmail,
+        type: "ACCESS",
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  const [b7DualRow] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.email, b7DualEmail));
+  assert.equal(b7DualRow.status, "IDENTITY_PENDING");
+  checks++;
+  // Confirm with no pending request: rejected.
+  assert.equal(
+    (
+      await request(
+        `/admin/privacy-requests/${b7DualRow.id}/verify`,
+        "POST",
+        admin.cookie,
+        { note: "TEST ONLY confirm with nothing pending", confirm: true },
+      )
+    ).status,
+    409,
+  );
+  checks++;
+  // Admin 1 requests: 202 pending, still unverified.
+  const b7Requested = await request(
+    `/admin/privacy-requests/${b7DualRow.id}/verify`,
+    "POST",
+    admin.cookie,
+    { note: "TEST ONLY verified by phone call" },
+  );
+  assert.equal(b7Requested.status, 202);
+  checks++;
+  assert.equal(((await b7Requested.json()) as any).status, "VERIFY_PENDING");
+  checks++;
+  const [b7StillPending] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.id, b7DualRow.id));
+  assert.equal(b7StillPending.status, "IDENTITY_PENDING");
+  checks++;
+  // The same admin cannot confirm their own request.
+  assert.equal(
+    (
+      await request(
+        `/admin/privacy-requests/${b7DualRow.id}/verify`,
+        "POST",
+        admin.cookie,
+        { note: "TEST ONLY self-confirm", confirm: true },
+      )
+    ).status,
+    409,
+  );
+  checks++;
+  // A second, different admin confirms: verified.
+  const b7Confirmed = await request(
+    `/admin/privacy-requests/${b7DualRow.id}/verify`,
+    "POST",
+    admin2.cookie,
+    {
+      note: "TEST ONLY confirmed identity from the call notes",
+      confirm: true,
+    },
+  );
+  assert.equal(b7Confirmed.status, 200);
+  checks++;
+  assert.equal(((await b7Confirmed.json()) as any).status, "SUBMITTED");
+  checks++;
+  const b7Detail = await request(
+    `/admin/privacy-requests/${b7DualRow.id}`,
+    "GET",
+    admin.cookie,
+  );
+  assert.equal(b7Detail.status, 200);
+  checks++;
+  const b7History = ((await b7Detail.json()) as any).history;
+  assert.ok(
+    b7History.some((event: any) => event.action === "VERIFY_REQUESTED"),
+  );
+  checks++;
+  const b7VerifiedEvent = b7History.find(
+    (event: any) => event.action === "VERIFIED",
+  );
+  assert.ok(b7VerifiedEvent);
+  checks++;
+  assert.equal(b7VerifiedEvent.metadata.dualControl, true);
+  checks++;
+  assert.equal(b7VerifiedEvent.metadata.requestedBy, admin.user.id);
+  checks++;
+  assert.equal(b7VerifiedEvent.metadata.confirmedBy, admin2.user.id);
   checks++;
 
   // --- Holds block fulfilment ---------------------------------------------
@@ -805,6 +1162,212 @@ try {
   );
   checks++;
   assert.equal((await request("/auth/me", "GET", attestationCookie)).status, 401);
+  checks++;
+
+  // --- Prompt J Run 2, F7: consent withdrawal API ------------------------
+  // The society files a second enquiry under their own email, so they own
+  // its consent record.
+  const f7EnquiryResponse = await request("/enquiries", "POST", "", {
+    ...enquiryBody,
+    email: society.user.email,
+    message: "TEST ONLY enquiry for consent withdrawal",
+    consent: true,
+  });
+  assert.equal(f7EnquiryResponse.status, 201);
+  checks++;
+  const f7EnquiryReference = ((await f7EnquiryResponse.json()) as any)
+    .reference;
+  const [f7Enquiry] = await db
+    .select()
+    .from(enquiries)
+    .where(eq(enquiries.reference, f7EnquiryReference));
+  assert.ok(f7Enquiry);
+  checks++;
+  const f7WithdrawBody = {
+    subjectType: "ENQUIRY",
+    subjectId: f7Enquiry.id,
+  };
+  // Unauthenticated withdrawal is refused; an unknown purpose is a 400;
+  // a non-owner (here the admin, whose email does not match the enquiry)
+  // learns nothing — 404 either way.
+  assert.equal(
+    (await request("/privacy/consent/withdraw", "POST", "", f7WithdrawBody))
+      .status,
+    401,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request("/privacy/consent/withdraw", "POST", society.cookie, {
+        ...f7WithdrawBody,
+        purpose: "MARKETING",
+      })
+    ).status,
+    400,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        "/privacy/consent/withdraw",
+        "POST",
+        admin.cookie,
+        f7WithdrawBody,
+      )
+    ).status,
+    404,
+  );
+  checks++;
+  const usersBeforeWithdraw = (await db.select().from(users)).length;
+  const sessionsBeforeWithdraw = (await db.select().from(authSessions)).length;
+  const f7Withdraw = await request(
+    "/privacy/consent/withdraw",
+    "POST",
+    society.cookie,
+    { ...f7WithdrawBody, reason: "TEST ONLY no longer wants follow-up" },
+  );
+  assert.equal(f7Withdraw.status, 201);
+  checks++;
+  const f7Withdrawn = (await f7Withdraw.json()) as any;
+  assert.equal(f7Withdrawn.event.action, "WITHDRAWN");
+  checks++;
+  assert.equal(f7Withdrawn.event.subjectId, f7Enquiry.id);
+  checks++;
+  assert.match(f7Withdrawn.message, /Nothing was deleted/);
+  checks++;
+  // Append-only: GIVEN is still there, WITHDRAWN is the latest — and the
+  // withdrawal deleted nothing: enquiry, users and sessions all intact.
+  const f7Events = (
+    await db
+      .select()
+      .from(privacyConsentEvents)
+      .where(eq(privacyConsentEvents.subjectId, f7Enquiry.id))
+  ).sort(
+    (a, b) =>
+      new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+  );
+  assert.equal(f7Events.length, 2);
+  checks++;
+  assert.equal(f7Events[0].action, "GIVEN");
+  checks++;
+  assert.equal(f7Events[1].action, "WITHDRAWN");
+  checks++;
+  assert.equal(
+    (await db.select().from(enquiries).where(eq(enquiries.id, f7Enquiry.id)))
+      .length,
+    1,
+  );
+  checks++;
+  assert.equal((await db.select().from(users)).length, usersBeforeWithdraw);
+  checks++;
+  assert.equal(
+    (await db.select().from(authSessions)).length,
+    sessionsBeforeWithdraw,
+  );
+  checks++;
+  // A second withdrawal is a 409 — consent is already withdrawn.
+  assert.equal(
+    (
+      await request(
+        "/privacy/consent/withdraw",
+        "POST",
+        society.cookie,
+        f7WithdrawBody,
+      )
+    ).status,
+    409,
+  );
+  checks++;
+  // The subject sees their own history; the admin sees the withdrawal in
+  // the per-enquiry consent view and in the consent-events queue.
+  const f7Mine = await request("/privacy/consent/me", "GET", society.cookie);
+  assert.equal(f7Mine.status, 200);
+  checks++;
+  assert.ok(
+    ((await f7Mine.json()) as any).consentEvents.some(
+      (event: any) =>
+        event.subjectId === f7Enquiry.id && event.action === "WITHDRAWN",
+    ),
+  );
+  checks++;
+  const f7AdminView = await request(
+    `/admin/enquiries/${f7Enquiry.id}/consent`,
+    "GET",
+    admin.cookie,
+  );
+  assert.equal(f7AdminView.status, 200);
+  checks++;
+  assert.ok(
+    ((await f7AdminView.json()) as any).consentEvents.some(
+      (event: any) => event.action === "WITHDRAWN",
+    ),
+  );
+  checks++;
+  const f7Queue = await request(
+    "/admin/consent-events?action=WITHDRAWN",
+    "GET",
+    admin.cookie,
+  );
+  assert.equal(f7Queue.status, 200);
+  checks++;
+  assert.ok(
+    ((await f7Queue.json()) as any).consentEvents.some(
+      (event: any) =>
+        event.subjectId === f7Enquiry.id && event.action === "WITHDRAWN",
+    ),
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        "/admin/consent-events?action=WITHDRAWN",
+        "GET",
+        society.cookie,
+      )
+    ).status,
+    403,
+  );
+  checks++;
+  assert.equal(
+    (await request("/admin/consent-events", "GET")).status,
+    401,
+  );
+  checks++;
+  // ACCOUNT withdrawal: no consent on record is a 409; with a GIVEN
+  // account event on record (seeded here — no writer creates one yet),
+  // the owner can withdraw it.
+  assert.equal(
+    (
+      await request("/privacy/consent/withdraw", "POST", society.cookie, {
+        subjectType: "ACCOUNT",
+        subjectId: society.user.id,
+      })
+    ).status,
+    409,
+  );
+  checks++;
+  await db.insert(privacyConsentEvents).values({
+    subjectType: "ACCOUNT",
+    subjectId: society.user.id,
+    email: society.user.email,
+    purpose: "ENQUIRY_RESPONSE",
+    consentVersion: "v1",
+    action: "GIVEN",
+    actor: "SUBJECT",
+    metadata: { source: "TEST ONLY seed" },
+  });
+  const f7AccountWithdraw = await request(
+    "/privacy/consent/withdraw",
+    "POST",
+    society.cookie,
+    { subjectType: "ACCOUNT", subjectId: society.user.id },
+  );
+  assert.equal(f7AccountWithdraw.status, 201);
+  checks++;
+  assert.equal(
+    ((await f7AccountWithdraw.json()) as any).event.action,
+    "WITHDRAWN",
+  );
   checks++;
 
   // --- Retention policies + dry-run (read-only — nothing is deleted) -------
