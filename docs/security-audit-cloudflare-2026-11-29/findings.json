@@ -1,0 +1,2615 @@
+[
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "api-process-model-unknown",
+    "title": "API process model is unknown: it bounds the blast radius of the body-parser crash (and any future process crash)",
+    "description": "The API server has no vercel.json in the repo, so its deployment shape is not in source: it is reached through a rewrite to api-server-delta-teal.vercel.app, which is consistent with a Vercel serverless function but is not proof of it. The distinction matters for the body-parser finding (CVE-2026-111181): on a long-lived host a single malicious request kills every in-flight request, while on a serverless function it kills only that invocation. The same distinction applies to any future uncaught-exception crash. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still not resolvable from the repo.",
+    "claimed_root_cause": "The production process model is undocumented, so the availability impact of any process crash cannot be bounded from source.",
+    "trace": [
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 33,
+        "kind": "entrypoint",
+        "scope": "vercel.json rewrites",
+        "description": "The frontend rewrites /api/* to api-server-delta-teal.vercel.app; no api-server vercel.json exists in the repo."
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 63,
+        "kind": "propagation",
+        "scope": "createApp",
+        "description": "The body-parser crash path exists in the app regardless of the process model."
+      },
+      {
+        "file": "artifacts/api-server/server.mjs",
+        "line": 1,
+        "kind": "sink",
+        "scope": "server.mjs",
+        "description": "server.mjs is the local entry point; it does not describe the production runtime."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 33,
+        "description": "API host is a separate Vercel project. (\"destination\": \"https://api-server-delta-teal.vercel.app/api/:path*\")"
+      }
+    ],
+    "blockers": [
+      "deployment: The api-server project's Vercel configuration (serverless function vs long-lived host) must be read from the Vercel dashboard."
+    ],
+    "validation_plan": {
+      "deployment": "1. In the Vercel dashboard, confirm whether the api-server project deploys as serverless functions (and which runtime) or as a long-lived host.\n2. Record the answer in the repo (or in the audit follow-up) so the body-parser finding's blast radius is stated correctly."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "auth-rate-limit-per-account-lockout",
+    "title": "Per-account rate limits let anyone lock out a victim account and invalidate their OTP / reset link",
+    "description": "Every auth limiter counts ALL attempts, before any credential check, in a per-account bucket keyed by (\"account\", email). An unauthenticated attacker who knows only a victim's email can send 10 bad logins and the victim gets 429 for 15 minutes - repeatable indefinitely (about 10 requests per 15-minute window sustains it). The same pattern hits OTP verification (10/10 min) and resend/forgot (3/hr, 5/hr). Worse, resend/forgot REPLACE the victim's live secret: replaceVerificationOtp deletes unused OTPs and issues a fresh one, and replaceAuthToken does the same for password-reset tokens. So an attacker can rotate the victim's OTP every 60 s (cooldown) and their reset link every 60 s, so the code/link in the victim's inbox is stale on arrival, while also exhausting the victim's 3/hr resend quota. No CAPTCHA or progressive delay exists, and the per-IP bucket is 10x the policy limit, so it does not bind an attacker to one victim. Impact is availability only: the new OTP/link is emailed to the victim, the attacker never receives it, so there is NO account takeover.",
+    "root_cause": "Rate limiting is per-account + per-IP, with no distinction between failed and successful attempts, no CAPTCHA/progressive delay, and unauthenticated token-reissue endpoints that invalidate the previous token.",
+    "intended_behavior": "A stranger cannot exhaust a victim's auth budget or invalidate the victim's live OTP/reset token; only failed credential/OTP attempts count toward the per-account bucket, and resend re-sends the existing live token (rotating only after expiry).",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 701,
+        "kind": "entrypoint",
+        "scope": "POST /auth/login handler",
+        "description": "Login calls rateLimitAuthRequest before the user query or any credential check."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 144,
+        "kind": "propagation",
+        "scope": "rateLimitAuthRequest",
+        "description": "Enforces the per-account bucket authRateLimitSubject(\"account\", email) before any credential check, for LOGIN, VERIFY_EMAIL, RESEND_VERIFICATION, and FORGOT_PASSWORD."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 197,
+        "kind": "sink",
+        "scope": "replaceVerificationOtp / replaceAuthToken",
+        "description": "Both delete unused tokens then insert a fresh one; called from resend (:540) and forgot (:585) with a 60 s cooldown, so the victim's live OTP/reset token is invalidated."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 144,
+        "description": "rateLimitAuthRequest enforces the per-account bucket before any credential check. (await enforceAuthRateLimit(database, action, authRateLimitSubject(\"account\", email), AUTH_RATE_LIMITS[action]))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 701,
+        "description": "Login calls the limiter before the user query. (await rateLimitAuthRequest(database, request, input.email, \"LOGIN\");)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 197,
+        "description": "replaceVerificationOtp deletes unused EMAIL_VERIFICATION tokens, then inserts a fresh one."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 245,
+        "description": "replaceAuthToken deletes unused tokens for the purpose, then inserts a fresh one."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 540,
+        "description": "Resend calls replaceVerificationOtp with a 60 s cooldown. (const otp = await replaceVerificationOtp(database, user.id, 60_000);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 585,
+        "description": "Forgot-password calls replaceAuthToken with a 60 s cooldown. (const token = await replaceAuthToken(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 39,
+        "description": "Policy: LOGIN 10/15 min (also VERIFY_EMAIL 10/10 min at :36, RESEND_VERIFICATION 3/hr at :37, FORGOT_PASSWORD 5/hr at :38)."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "No authentication is required: the attacker needs only the victim's email address."
+      },
+      {
+        "kind": "system_configuration",
+        "description": "The per-account bucket counts all attempts before credential check; no CAPTCHA or progressive delay exists."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Unauthenticated; know only the victim's email address.",
+      "payloads": [
+        "10 POST /auth/login with wrong passwords for victim@example.com",
+        "POST /auth/resend-verification and POST /auth/forgot-password for victim@example.com"
+      ],
+      "instructions": [
+        "Against a local instance, send 10 bad logins for a victim email.",
+        "Observe the victim's next login attempt returns 429 for 15 minutes; repeat to sustain the lockout.",
+        "Send a resend/forgot request: observe the victim's previous OTP/reset token is deleted and a fresh one issued (the victim's inbox code/link is stale).",
+        "After the fix, repeat: only failed credential attempts count, and resend re-sends the existing live token."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the per-account bucket is enforced before any credential check, and replaceVerificationOtp/replaceAuthToken delete unused tokens before inserting a fresh one. Confidence is high on the mechanism; the live lockout was not observed."
+    },
+    "remediation": {
+      "strategy": "Count only failed credential/OTP attempts toward the per-account bucket; on resend, re-send the existing live token instead of rotating it (rotate only after expiry); add CAPTCHA after repeated failures.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/auth.ts",
+          "fixed_code": "// In rateLimitAuthRequest, apply the per-account bucket only after a failed credential/OTP check (or use a combined per-IP+account key, so one IP cannot exhaust a stranger's bucket).\n// In resend/forgot, re-send the existing live token if one is live; rotate only after expiry.\n// Add a CAPTCHA or escalating delay after N failures."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "high",
+        "reason": "Trivially exploitable with only an email address; about 10 requests per 15-minute window sustains the lockout."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Temporary denial of one account's login/verification/recovery, self-heals each window; token rotation only races the victim - the new OTP/link is emailed to the victim, the attacker never receives it, so no takeover."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The per-account bucket before credential check and the delete-then-reissue token replacement are directly visible in source. The live lockout was not observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "auth-rate-limits-never-pruned",
+    "title": "auth_rate_limits is never pruned: L's standard tier mints rows forever and one global row serializes all limiter upserts",
+    "description": "Every rate-limit bucket is a row keyed by (action, subjectHash, windowStartedAt) and nothing anywhere in the repo deletes expired rows: a repo-wide grep finds no production DELETE/prune of auth_rate_limits, no cleanup job, cron, scheduler, setInterval, pg_cron, or vercel.json cron. The table has only a window_started_at index, which would support pruning, not a TTL. L's standard tier writes TWO upserts per /api request (per-IP per-minute row + one global per-minute row), so the table grows by roughly one row per active IP per minute plus one row per minute forever - 1,440 rows/day from the global bucket alone (about 525k/year) - plus one row per distinct attacker-controlled subject per window, since buckets are keyed by attacker-chosen values (reset-token guesses, arbitrary emails, random privacy references). Separately, the STANDARD_REQUEST_GLOBAL bucket is a SINGLE row that every request's limiter upserts, so all concurrent requests serialize on that row's lock - a self-inflicted latency amplifier under flood (the flood itself is capped at 1000/min, so this degrades rather than kills). Minting is capped (100/min per IP, 1000/min global), so this is slow-burn bloat, not an acute outage.",
+    "root_cause": "DB-backed limiting with no retention policy; the global cap was implemented as one contended row rather than a sharded/approximate counter.",
+    "intended_behavior": "Expired rate-limit buckets are deleted on a schedule (retention covering the longest window); the global cap does not serialize all requests on a single row lock.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 24,
+        "kind": "entrypoint",
+        "scope": "rateLimitStandardRequest",
+        "description": "Calls enforceAuthRateLimit twice per request: STANDARD_REQUEST per-IP, then STANDARD_REQUEST_GLOBAL."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 104,
+        "kind": "propagation",
+        "scope": "enforceAuthRateLimit",
+        "description": "A single INSERT ... ON CONFLICT DO UPDATE ... RETURNING per bucket, so concurrent upserts serialize on the target row's lock."
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 388,
+        "kind": "sink",
+        "scope": "auth_rate_limits table",
+        "description": "Buckets are rows keyed by (action, subjectHash, windowStartedAt) with only a window_started_at index - no TTL, no prune."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 24,
+        "description": "rateLimitStandardRequest() calls enforceAuthRateLimit twice per request (per-IP then global)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 36,
+        "description": "The global bucket uses a constant subject (authRateLimitSubject(\"global\", \"standard\")), so every request in a minute targets the same row."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 23,
+        "description": "Standard limiter mounted on every non-health route. (router.use(standardRateLimit))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 104,
+        "description": "Single INSERT ... ON CONFLICT DO UPDATE ... RETURNING per bucket - concurrent upserts serialize on the row lock."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 75,
+        "description": "Minting is capped: STANDARD_REQUEST 100/min per IP, STANDARD_REQUEST_GLOBAL 1000/min."
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 388,
+        "description": "auth_rate_limits schema: rows keyed by (action, subjectHash, windowStartedAt); only a window_started_at index, no TTL."
+      },
+      {
+        "file": "lib/db/drizzle/0005_concerned_tattoo.sql",
+        "line": 1,
+        "description": "Migration creating auth_rate_limits; no prune/cleanup in any migration, and no DELETE on the table exists in any production .ts/.mjs/.sql (only test-only deletes)."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "DB-backed rate limiting with no retention job; the standard tier is mounted on every non-health route."
+      },
+      {
+        "kind": "environmental_dependency",
+        "description": "The table grows with traffic; an attacker can accelerate minting by rotating IPs or subjects, but rates are capped."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "No account needed; send API requests (or rotate IPs/subjects) to mint auth_rate_limits rows.",
+      "payloads": [
+        "Repeated GET /api/* requests from rotating IPs"
+      ],
+      "instructions": [
+        "Against a local instance, send API requests over time and observe the auth_rate_limits row count growing with no deletion.",
+        "After the fix (scheduled prune), repeat: expired rows are deleted."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: a repo-wide grep finds no production DELETE/prune of auth_rate_limits, and the standard tier provably does two upserts per request including one to a single constant global row. Confidence is high on the mechanism; the live growth rate was not measured."
+    },
+    "remediation": {
+      "strategy": "Add a scheduled prune (daily DELETE of expired buckets) and document it as a deployment dependency. Do not shard the global bucket as the primary fix (it changes limit semantics); pruning alone closes the growth.",
+      "code_changes": [
+        {
+          "file_name": "lib/db/drizzle/0005_concerned_tattoo.sql",
+          "fixed_code": "-- Add a retention comment documenting the prune job as a deployment dependency.\n-- Prune job (Vercel Cron or pg_cron, daily):\n--   DELETE FROM auth_rate_limits WHERE window_started_at < now() - interval '25 hours';\n-- 25h covers the longest 24h FEASIBILITY_* windows."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Growth is certain over time even without an attacker; an attacker can accelerate it by rotating IPs/subjects."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Slow storage growth and gradual lookup slowdown; Postgres absorbs millions of narrow rows, and row-lock contention at the capped ~17 global upserts/second is negligible - this degrades slowly over months, it does not kill the service under flood."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Repo-wide grep finds no production prune, and the two-upserts-per-request plus single-constant-global-row mechanics are directly visible in source. The live growth rate was not measured."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "body-parser-cve-2026-111181-dos",
+    "title": "body-parser 2.3.0 (CVE-2026-111181): one unauthenticated request crashes the API process",
+    "description": "Express 5.2.1 resolves body-parser 2.3.0, which is inside the vulnerable range 2.0.0-2.3.0 for CVE-2026-111181 (vendor CVSS 7.5 HIGH, GHSA-27r3-jxmh-p828, disclosed 22 Oct 2026, fixed in 2.4.0). The API mounts express.raw() (webhook), express.json() and express.urlencoded() globally with the default inflate: true (they carry a 256 kb size limit, which does not mitigate this: the advisory's proof-of-concept body is about 100 kb), ahead of all routes and ahead of authentication. A single unauthenticated POST carrying a valid gzip member followed by a zero byte and trailing bytes crashes the Node process with an uncaught exception. The vendor advisory states the request does not need to match a valid route or pass an authentication check when the parser is mounted globally. Re-verified in Run 2 on main 45f62ab (K, H, L merged). body-parser is still 2.3.0 and no inflate: false was added; Prompt L deliberately left it pinned pending the F1/F4/F7 addendum decision.",
+    "root_cause": "Pinned dependency body-parser 2.3.0 contains the decompression-stream lifetime bug: after the first gzip member ends, raw-body detaches its error listener and body-parser calls next() while the request is still piped into the decoder; trailing bytes then raise an error with no listener, which Node turns into an uncaught exception and the process exits. The app enables the vulnerable path by mounting the parsers globally with default inflate.",
+    "intended_behavior": "Compressed request bodies are decompressed safely or rejected; a malformed body produces a 400 response, never an uncaught exception or a process exit.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 122,
+        "kind": "entrypoint",
+        "scope": "POST /enquiries handler",
+        "description": "POST /enquiries is reachable without any authentication and passes through the global parsers first."
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 63,
+        "kind": "propagation",
+        "scope": "createApp",
+        "description": "express.json() mounted globally with default inflate: true (no inflate: false)."
+      },
+      {
+        "file": "pnpm-lock.yaml",
+        "line": 4858,
+        "kind": "sink",
+        "scope": "pnpm-lock.yaml",
+        "description": "Express 5.2.1 depends on body-parser 2.3.0, inside the vulnerable range 2.0.0-2.3.0 (fixed in 2.4.0)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "pnpm-lock.yaml",
+        "line": 1804,
+        "description": "body-parser@2.3.0 is the pinned version. (body-parser@2.3.0:)"
+      },
+      {
+        "file": "pnpm-lock.yaml",
+        "line": 4858,
+        "description": "Express 5.2.1 resolves that vulnerable version. (body-parser: 2.3.0)"
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 62,
+        "description": "express.raw() for the webhook, also default inflate. (app.use(\"/api/billing/webhook\", express.raw({ type: \"application/json\", limit: \"256kb\" })));)"
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 63,
+        "description": "express.json() mounted globally, default inflate (256 kb limit does not mitigate this CVE). (app.use(express.json({ limit: \"256kb\", strict: true })));)"
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 64,
+        "description": "express.urlencoded() mounted globally, default inflate. (app.use(express.urlencoded({ extended: true, limit: \"256kb\" })));)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 122,
+        "description": "Unauthenticated POST /enquiries passes through the parsers. (router.post(\"/enquiries\", async (request, response, next) => {)"
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "Request decompression is enabled (default inflate: true)."
+      },
+      {
+        "kind": "third_party_dependency",
+        "description": "body-parser 2.3.0 is the resolved version (vulnerable range 2.0.0-2.3.0; fixed in 2.4.0)."
+      },
+      {
+        "kind": "authentication_level",
+        "description": "No authentication is required: the parser runs before every route, including unauthenticated ones."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "No account, no session and no valid route are needed. A single HTTP POST to any /api path with Content-Type: application/json and Content-Encoding: gzip, whose body is a valid gzip member for '{}' followed by a zero byte and trailing filler, crashes the API process.",
+      "payloads": [
+        "gzip-compressed '{}' + 0x00 + 100 KiB of filler bytes, sent as the request body with Content-Encoding: gzip (the payload shape from the official Express advisory for CVE-2026-111181)."
+      ],
+      "instructions": [
+        "Build a local instance from this exact commit in an isolated environment (never against production).",
+        "Send one POST to /api/enquiries (or any /api path) with Content-Type: application/json, Content-Encoding: gzip, and the payload above.",
+        "Observe the process: the request is answered normally, then the process exits with an uncaught exception once the trailing bytes reach the decoder.",
+        "Repeat against a second instance after upgrading body-parser to >=2.4.0 (or setting inflate: false): the process stays alive and the request is rejected or parsed normally."
+      ],
+      "observed_result": "NOT reproduced by local execution in this run: no OS-enforced sandbox was available, so no target code was executed. The result is established by the official Express advisory (fetched 28 Nov 2026, expressjs.com CVE-2026-111181 page), which documents the single-request crash for a standard Express 5 application with body-parser 2.3.0, combined with the exact version match (2.3.0) and the global default-inflate mounting verified in source. Confidence is medium for this reason."
+    },
+    "remediation": {
+      "strategy": "Upgrade the vulnerable dependency; do not rely on request-shape checks.",
+      "code_changes": [
+        {
+          "file_name": "package.json",
+          "fixed_code": "\"pnpm\": {\n  \"overrides\": {\n    \"body-parser\": \"^2.4.0\"\n  }\n}\n// then re-run pnpm install --frozen-lockfile to re-pin the lockfile"
+        },
+        {
+          "file_name": "artifacts/api-server/src/renova-app.ts",
+          "fixed_code": "app.use(express.json({ limit: \"256kb\", strict: true, inflate: false }));\napp.use(express.urlencoded({ extended: true, limit: \"256kb\", inflate: false }));\n// Only use inflate: false if compressed request bodies are not needed; otherwise upgrade body-parser to >=2.4.0."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "high",
+        "reason": "Trivially exploitable by any unauthenticated remote client; the payload shape is published in the vendor advisory."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "A process crash is an availability failure. Blast radius is bounded by the deployment model: on a long-lived host it kills all in-flight requests; on a Vercel serverless function it kills only that invocation (and consumes an invocation). The production process model is not in the repo, so impact is scored conservatively at 3, not higher."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "medium",
+      "reason": "Exact version match plus vendor advisory plus global default-inflate mounting are all verified in source; the crash itself was not executed locally in this run because no OS-enforced sandbox was available."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "consent-withdrawal-no-endpoint",
+    "title": "Consent withdrawal has no API: the ledger supports WITHDRAWN but nothing can write it",
+    "description": "The consent ledger type is 'GIVEN' | 'WITHDRAWN' and the Phase B design document states consent is 'withdrawable' by design, but no route writes a WITHDRAWN event and no endpoint lets a user withdraw consent. A grep for WITHDRAWN across the API finds only the type definition and opportunity-interest withdrawal (a different concept). The only way a user can withdraw consent today is a manual privacy request handled by an admin, which is slower and not self-serve. Re-verified in Run 2 on main 45f62ab (K, H, L merged). A grep for \"withdraw\" in the privacy routes still returns nothing; the only consent-event writer is consentEventForEnquiry (action GIVEN).",
+    "root_cause": "The withdrawal path was designed in the ledger and the design doc but never wired to an endpoint.",
+    "intended_behavior": "A signed-in user (or a verified email holder) can withdraw consent through an endpoint that records a WITHDRAWN consent event, and the privacy policy explains how.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/consent-policy.ts",
+        "line": 14,
+        "kind": "entrypoint",
+        "scope": "ConsentAction type",
+        "description": "The ledger type supports WITHDRAWN. (export type ConsentAction = \"GIVEN\" | \"WITHDRAWN\";)"
+      },
+      {
+        "file": "docs/phase-b-privacy-design.md",
+        "line": 169,
+        "kind": "propagation",
+        "scope": "phase-b-privacy-design.md",
+        "description": "Design says consent is withdrawable."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 1,
+        "kind": "sink",
+        "scope": "privacy routes",
+        "description": "No WITHDRAWN writer exists in the privacy routes (verified by grep); the only consent-event writer is consentEventForEnquiry (action GIVEN)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/consent-policy.ts",
+        "line": 14,
+        "description": "WITHDRAWN exists in the ledger type. (export type ConsentAction = \"GIVEN\" | \"WITHDRAWN\";)"
+      },
+      {
+        "file": "docs/phase-b-privacy-design.md",
+        "line": 169,
+        "description": "Design says consent is withdrawable."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 1,
+        "description": "No WITHDRAWN writer exists in the privacy routes (verified by grep)."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "data_state",
+        "description": "The consent ledger can store WITHDRAWN events, but no code path produces one."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Not an attacker scenario: a user who wants to withdraw consent finds no button or endpoint and must file a manual privacy request instead.",
+      "payloads": [
+        "(none - this is a missing control, not an exploitable input)"
+      ],
+      "instructions": [
+        "Search the API source for WITHDRAWN: expect only the type definition and opportunity-interest withdrawal.",
+        "List the privacy routes: expect no withdrawal endpoint.",
+        "After the fix, call the new withdrawal endpoint as a signed-in user and expect a WITHDRAWN consent event in the ledger."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source by grep plus reading the consent-policy and privacy routes in full. Confidence is high on the absence."
+    },
+    "remediation": {
+      "strategy": "Add a withdrawal endpoint that records a WITHDRAWN event.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/privacy.ts",
+          "fixed_code": "router.post(\"/privacy/consent/withdraw\", requireAuth(), async (request, response) => {\n  await recordConsentEvent(database, {\n    userId: request.auth!.userId,\n    action: \"WITHDRAWN\",\n    scope: \"marketing\",\n  });\n  return response.status(200).json({ ok: true });\n});\n// Surface the option in the privacy page and describe it in the privacy policy."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Every user who wants to withdraw consent hits this gap; it is a control gap, not an exploit."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "DPDP control gap: consent cannot be withdrawn self-serve, so withdrawal depends on manual admin handling. No data exposure."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Grep plus full reads of the consent and privacy code establish the absence directly."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "cors-origins-production-value",
+    "title": "Production CORS_ORIGINS value is unknown: credentials are allowed, so the origin list must be exactly the approved hosts",
+    "description": "The CORS configuration is fail-closed in code: origins come from the CORS_ORIGINS environment variable, credentials: true is set, and an unset variable means origin: false (no cross-origin access at all). That is the correct design, but the actual production value is deployment-only and is not in the repo. If it ever includes a wildcard, an attacker origin or a stale preview deployment, cross-origin requests with credentials would be accepted from that origin. Re-verified in Run 2 on main 45f62ab (K, H, L merged). The CORS code itself is sound (allow-list only, no * with credentials, fail-closed when unset); only the production value is still unknown.",
+    "claimed_root_cause": "A misconfigured CORS_ORIGINS value in production (wildcard, attacker-controlled or stale preview origin) combined with credentials: true would allow cross-origin authenticated API calls.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 51,
+        "kind": "entrypoint",
+        "scope": "createApp",
+        "description": "Origins come from the CORS_ORIGINS environment variable."
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 48,
+        "kind": "propagation",
+        "scope": "createApp",
+        "description": "Fail-closed default (no Origin header means no cross-origin access)."
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 58,
+        "kind": "sink",
+        "scope": "createApp",
+        "description": "Credentials allowed."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 51,
+        "description": "Origins come from the environment. ((process.env.CORS_ORIGINS ?? \"\"))"
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 48,
+        "description": "Fail-closed default. (if (!origin) return callback(null, false);)"
+      },
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 58,
+        "description": "Credentials allowed. (credentials: true,)"
+      }
+    ],
+    "blockers": [
+      "environment: The production CORS_ORIGINS value lives in the Vercel project settings and is not in the repo."
+    ],
+    "validation_plan": {
+      "deployment": "1. In the Vercel dashboard for the api-server project, read CORS_ORIGINS and confirm it lists exactly https://nirmaq.in (and any explicitly approved preview origins, e.g. *.vercel.app preview deployments) - no wildcard, no other domains.\n2. Confirm the value after any preview deployment is added or removed."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "enquiry-rate-limit-ip-rotation",
+    "title": "Unauthenticated enquiry endpoint: the IP+email fingerprint rate limit is defeated by rotating both, enabling unbounded email-send spend and admin notification flooding",
+    "description": "Run 1 confirmed this finding on main aeb7aa8: the enquiry endpoint's only rate limit was a 5/hr fingerprint (IP+email), which an attacker could defeat by rotating both, enabling unbounded Resend email spend and admin notification flooding. In Run 2 on main 45f62ab the finding is FIXED: Prompt H added a per-IP limit (ENQUIRY_SUBMIT 20/hr) and a GLOBAL limit (ENQUIRY_SUBMIT_GLOBAL 100/hr), enforced after Zod validation and before the transaction that creates the enquiry, consent event, and email jobs.",
+    "claimed_root_cause": "The enquiry endpoint's only rate limit is a 5/hr IP+email fingerprint, which rotation defeats; each accepted enquiry triggers 2 Resend emails.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 95,
+        "kind": "entrypoint",
+        "scope": "rateLimitEnquirySubmit",
+        "description": "Enforces both ENQUIRY_SUBMIT (per IP) and ENQUIRY_SUBMIT_GLOBAL (all IPs)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 126,
+        "kind": "sink",
+        "scope": "POST /enquiries handler",
+        "description": "The limiter is called after Zod validation and before the transaction (which creates enquiry + consent event + 2 email jobs), so a rate-limited request never creates an enquiry."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 95,
+        "description": "rateLimitEnquirySubmit enforces ENQUIRY_SUBMIT and ENQUIRY_SUBMIT_GLOBAL. (async function rateLimitEnquirySubmit(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 54,
+        "description": "ENQUIRY_SUBMIT: 20/hr per IP; ENQUIRY_SUBMIT_GLOBAL: 100/hr (all IPs)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 126,
+        "description": "Limiter called after Zod validation and before the transaction. (await rateLimitEnquirySubmit(database, request);)"
+      }
+    ],
+    "reason": "Prompt H added the global 100/hr limit alongside the per-IP 20/hr limit, enforced before any enquiry/consent/email-job is created. IP+email rotation no longer defeats the limit: the global bucket caps total enquiries at 100/hr regardless of rotation. The vulnerability no longer exists; the claim is disproved by the current code. Residual note (hardening, not a finding): email dispatch still awaits in the request (up to 10 s per send), now bounded by the 100/hr global limit."
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "feasibility-create-rate-no-cap",
+    "title": "Feasibility creation has a rate but no cap: a society account can accumulate unlimited requests (5/day forever)",
+    "description": "L added a 5/day-per-organization quota for creating feasibility requests, but unlike the document half of F6 there is no count/lifetime cap and no limit on open requests per society: a grep over feasibility.ts, feasibility-policy.ts, and the schema finds no max-open check. A compromised or malicious society account can create 5 requests a day indefinitely (about 150/month), each creating a request + property-data + history row and admin-triage work. The code itself applies the 'a rate is not a cap' reasoning to documents but not to creates.",
+    "root_cause": "Quota implemented as a rate bucket only; no invariant on total/open requests per society.",
+    "intended_behavior": "A society cannot accumulate unlimited feasibility requests: creation is rejected when the society already has N open (non-terminal) requests (or a lifetime cap is enforced), while the 5/day bucket remains as burst protection.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 335,
+        "kind": "entrypoint",
+        "scope": "POST /feasibility handler",
+        "description": "Calls the rate limiter, then a transaction inserts feasibilityRequests + feasibilityPropertyData + feasibilityStatusHistory with no preceding count of existing requests for that society."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 123,
+        "kind": "propagation",
+        "scope": "rateLimitFeasibilityCreate",
+        "description": "Per-IP 50/day + per-organisation 5/day (FEASIBILITY_CREATE). Rate only - no cap."
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 447,
+        "kind": "sink",
+        "scope": "feasibilityRequests table",
+        "description": "No unique constraint on societyId and no cap-related constraint; only feasibility_requests_society_idx and feasibility_requests_status_idx."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 123,
+        "description": "rateLimitFeasibilityCreate(): per-IP 50/day + per-organisation 5/day. Rate only. (async function rateLimitFeasibilityCreate()"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 335,
+        "description": "POST /feasibility calls the rate limiter, then inserts with no count of existing requests. (await rateLimitFeasibilityCreate(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/feasibility-policy.ts",
+        "line": 1,
+        "description": "feasibility-policy.ts contains only status transitions, ownership, edit gates, and content-type matching - no cap (read in full by the verifier)."
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 447,
+        "description": "feasibilityRequests has no unique constraint on societyId and no cap-related constraint."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Requires an authenticated SOCIETY account; registration is closed, so the principal is a compromised or malicious society account, not an anonymous attacker."
+      },
+      {
+        "kind": "data_state",
+        "description": "The society has no open-request limit; each create adds a request + property-data + history row and admin triage work."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Sign in as a society user; POST /feasibility 5 times a day, every day.",
+      "payloads": [
+        "POST /feasibility (valid body) x5/day"
+      ],
+      "instructions": [
+        "Against a local instance with a seeded society user, create 5 feasibility requests per day for several days.",
+        "Observe the request count growing with no cap and no rejection.",
+        "After the fix, repeat: creation is rejected above N open requests."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the create path rate-limits then inserts with no preceding count of existing requests, and no max-open/lifetime check exists in feasibility.ts, feasibility-policy.ts, or the schema. Confidence is high on the mechanism; the live accumulation was not observed."
+    },
+    "remediation": {
+      "strategy": "Add a max-open check inside the creation transaction, serialized so the check itself is not raceable (cf. C1).",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/feasibility.ts",
+          "fixed_code": "// In the POST /feasibility transaction, count non-terminal requests (DRAFT/SUBMITTED/IN_REVIEW/MORE_INFORMATION_REQUIRED) per societyId and reject above e.g. 3 open.\n// Serialize with SELECT ... FOR UPDATE on the society/request row or an advisory lock so the check itself is not raceable (cf. the document-cap race).\n// Consider also auto-closing long-stale DRAFTs so the cap cannot be wedged by abandoned drafts."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Needs an authenticated SOCIETY account and registration is closed - the principal is a compromised or malicious society account, not an anonymous attacker."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "5/day is about 150/month per society, each creating a request + property-data + history row plus admin triage work, with nothing auto-closing stale DRAFTs; but it is slow, visible in the admin queue, and admins can CLOSE requests."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The create path (rate-limit then insert, no count) and the absence of any max-open/lifetime check in feasibility.ts, feasibility-policy.ts, and the schema are directly visible in source. The live accumulation was not observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "feasibility-document-cap-race-toctou",
+    "title": "Feasibility document hard cap is raceable (TOCTOU): concurrent uploads exceed the 20-document cap",
+    "description": "The 20-document cap on a feasibility request is enforced by a plain SELECT count() on a non-transactional connection, run BEFORE the Vercel Blob put(), with the INSERT into feasibilityDocuments happening only AFTER the upload completes. Two (or twenty) overlapping uploads all read the same count (for example 19) before any of them inserts, so all pass the check and all insert. A society user can deliberately overlap 20 uploads and land about 39 documents on one request. The per-day FEASIBILITY_DOCUMENT bucket (20/day) does not save the cap: it admits the same 20 concurrent calls, since each bucket increment is atomic but the count check is not. Once the count reaches 20 the cap does bind again, so the overshoot is bounded to roughly one burst (about 19 extra documents, about 190 MB at the 10 MB MAX_DOCUMENT_BYTES) per request - not unbounded.",
+    "root_cause": "Count-check and insert are not in the same transaction and are separated by a slow network call (the Blob upload); no row lock or advisory lock serializes uploads per request.",
+    "intended_behavior": "The 20-document cap is enforced atomically: no more than 20 AVAILABLE documents can exist on a feasibility request, regardless of concurrent uploads.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 578,
+        "kind": "entrypoint",
+        "scope": "POST /feasibility/:id/documents handler",
+        "description": "Handler calls rateLimitFeasibilityDocument() before the Blob upload."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 171,
+        "kind": "propagation",
+        "scope": "rateLimitFeasibilityDocument",
+        "description": "Plain SELECT count() on a non-transactional getDb() handle; no db.transaction, no FOR UPDATE, no advisory lock."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 581,
+        "kind": "propagation",
+        "scope": "POST /feasibility/:id/documents handler",
+        "description": "Vercel Blob put() happens after the count check, widening the race window to the whole upload."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 587,
+        "kind": "sink",
+        "scope": "POST /feasibility/:id/documents handler",
+        "description": "INSERT into feasibilityDocuments happens after the put(), outside any transaction."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 161,
+        "description": "rateLimitFeasibilityDocument() defined; the count check is a plain select on a non-transactional handle. (async function rateLimitFeasibilityDocument()"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 171,
+        "description": "Plain count query with no transaction or lock. (const existing = await database.select({ value: count() }).from(feasibilityDocuments))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 578,
+        "description": "Handler calls the limiter before the upload. (await rateLimitFeasibilityDocument(getDb(), record.id);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 581,
+        "description": "Blob put() runs after the count check. (await put(storageKey, request.body, ...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 587,
+        "description": "Document-row INSERT runs after the put(), outside any transaction. (await getDb().insert(feasibilityDocuments))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 76,
+        "description": "FEASIBILITY_DOCUMENT bucket is 20/day per request - it bounds admissions, not the final count. (FEASIBILITY_DOCUMENT: { limit: 20, windowMs: 24h })"
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Requires an authenticated SOCIETY user (registration is closed, so the principal is a society account)."
+      },
+      {
+        "kind": "data_state",
+        "description": "The request's AVAILABLE document count is below 20 when the burst starts."
+      },
+      {
+        "kind": "timing_dependency",
+        "description": "Uploads must overlap the race window, which spans the whole Blob put() (a multi-MB network upload), so 20 parallel uploads trivially overlap."
+      },
+      {
+        "kind": "environmental_dependency",
+        "description": "Vercel Blob upload latency widens the window; the overshoot is bounded to about one burst per request."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Sign in as a society user with a feasibility request at count below 20; send 20 parallel POST /feasibility/:id/documents uploads.",
+      "payloads": [
+        "20 parallel document uploads (up to 10 MB each) to POST /feasibility/:id/documents"
+      ],
+      "instructions": [
+        "Against a local instance with a seeded society user and a feasibility request, send 20 concurrent document uploads.",
+        "Observe the final document count: it exceeds 20 (up to the starting count + 20).",
+        "After the fix, repeat: the count never exceeds 20."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the count check is a plain SELECT on a non-transactional connection before the Blob put(), and the INSERT runs after the put() with no lock or transaction - so concurrent uploads all pass the check. Confidence is high on the mechanism; the live overshoot was not observed."
+    },
+    "remediation": {
+      "strategy": "Enforce the cap atomically: serialize uploads per request so the count check and the insert cannot interleave. Do not rely on the rate bucket - it bounds admissions, not the final count.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/feasibility.ts",
+          "fixed_code": "// Lock the feasibility-request row FOR UPDATE inside a transaction that then re-counts and inserts (serialises uploads per request). The Blob put() must stay outside the transaction, so: lock row -> count -> reserve a slot row / insert a placeholder row -> put() -> finalise, or delete the placeholder on failure.\n// Equivalent smaller change: pg_advisory_xact_lock(requestId) around check + insert.\n// Or add a DB-level guard: a trigger or a pre-allocated slot table with a 20-row-per-request limit enforced by a unique slot number 0-19."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "medium",
+        "reason": "Any authenticated SOCIETY user can do this deliberately with plain parallel requests (no special tooling); registration is closed, so the principal is a society account, legitimate or compromised."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Defeats L's explicit hard cap and buys about 190 MB of private Blob storage per request, but it is bounded to about one burst per request and requires a society account."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The non-transactional count check before the Blob put() and the post-put insert are directly visible in source; the race window is the upload itself. The live overshoot was not executed."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "feasibility-no-upload-quota",
+    "title": "No quota on feasibility requests or document uploads: an authenticated society can create unlimited requests and 10 MB uploads (private Blob storage cost)",
+    "description": "Run 1 confirmed this finding on main aeb7aa8: there was no quota on creating feasibility requests or on document uploads (only a 10 MB per-file cap). In Run 2 on main 45f62ab the finding is FIXED: Prompt L added FEASIBILITY_CREATE (5/day per society, per-IP x10) and FEASIBILITY_DOCUMENT (20/day per request) plus a HARD count cap of 20 AVAILABLE documents per request (rateLimitFeasibilityDocument throws 429 at the cap).",
+    "claimed_root_cause": "No quota exists on feasibility request creation or document uploads; only a per-file 10 MB cap.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 123,
+        "kind": "entrypoint",
+        "scope": "rateLimitFeasibilityCreate",
+        "description": "FEASIBILITY_CREATE quota (5/day per society, per-IP x10), called in POST /feasibility before the transaction."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 158,
+        "kind": "propagation",
+        "scope": "FEASIBILITY_DOCUMENT_CAP",
+        "description": "Hard count cap of 20 AVAILABLE documents per request (FEASIBILITY_DOCUMENT_CAP = 20)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 161,
+        "kind": "sink",
+        "scope": "rateLimitFeasibilityDocument",
+        "description": "Rate bucket + hard count check on AVAILABLE documents; throws 429 at the cap. Called in the document upload after validation and before the Blob put."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 123,
+        "description": "rateLimitFeasibilityCreate: FEASIBILITY_CREATE 5/day per society (per-IP 50/day). (async function rateLimitFeasibilityCreate(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 158,
+        "description": "Hard document cap: FEASIBILITY_DOCUMENT_CAP = 20 (the FEASIBILITY_DOCUMENT policy limit)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 335,
+        "description": "Create quota called in POST /feasibility before the transaction. (await rateLimitFeasibilityCreate(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 578,
+        "description": "Document limiter called in the upload handler after validation and before the Blob put. (await rateLimitFeasibilityDocument(getDb(), record.id);)"
+      }
+    ],
+    "reason": "Prompt L added both quotas: FEASIBILITY_CREATE (5/day per society) and FEASIBILITY_DOCUMENT (20/day per request) plus a hard count cap of 20 AVAILABLE documents per request. The unbounded creation/upload exposure no longer exists; the claim is disproved by the current code. Two residuals are separate new findings, not this one: the document cap is raceable under concurrency (feasibility-document-cap-race-toctou, confirmed medium) and creation has a rate but no lifetime/max-open cap (feasibility-create-rate-no-cap, confirmed low)."
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "first-admin-provisioning-missing",
+    "title": "First-admin provisioning path exists (CLI) but no admin is named and it has not been run in production",
+    "description": "Prompt H added the first-admin CLI (lib/db/scripts/provision-first-admin.mjs): operator-only, refuses unless RENOVA_PROVISION_FIRST_ADMIN=confirm, refuses if an ADMIN already exists, requires a password of at least 12 characters, runs in a single transaction with an audit row. The 'no provisioning path' half of the Run 1 record is FIXED. What remains open is the owner decision (who the first admin is) and the production run itself; no admin account is created by the PR, and whether an admin already exists in production cannot be checked from source.",
+    "claimed_root_cause": "The provisioning path now exists (H CLI), but no admin is named and the production run has not happened; the bootstrap step still needs the owner decision and an operator run.",
+    "trace": [
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 136,
+        "kind": "entrypoint",
+        "scope": "entrypoint gate",
+        "description": "Refuses unless RENOVA_PROVISION_FIRST_ADMIN=confirm."
+      },
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 87,
+        "kind": "propagation",
+        "scope": "provisionFirstAdmin",
+        "description": "Refuses if any ADMIN already exists (SELECT count(*) WHERE role='ADMIN')."
+      },
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 42,
+        "kind": "sink",
+        "scope": "ADMIN_PASSWORD_MIN_LENGTH",
+        "description": "Requires a password of at least 12 characters."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 136,
+        "description": "Confirm gate: refuses unless RENOVA_PROVISION_FIRST_ADMIN=confirm."
+      },
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 87,
+        "description": "Refuses to run twice: SELECT count(*) WHERE role='ADMIN'."
+      },
+      {
+        "file": "lib/db/scripts/provision-first-admin.mjs",
+        "line": 42,
+        "description": "Password floor for the first admin is 12 characters. (export const ADMIN_PASSWORD_MIN_LENGTH = 12;)"
+      }
+    ],
+    "blockers": [
+      "owner_decision: Who the first admin is (name/email) is Aditi's decision and is not in the repo.",
+      "environment: Whether an admin already exists in production cannot be checked from source; the production run must be done by the owner."
+    ],
+    "validation_plan": {
+      "deployment": "The owner runs the CLI against production (RENOVA_PROVISION_FIRST_ADMIN=confirm + DATABASE_URL_UNPOOLED) and confirms the admin can log in.",
+      "local": "Aditi names the first admin (email + display name); record the decision in the repo (or in the audit follow-up) without recording the password."
+    }
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "gitignore-missing-dotenv",
+    "title": ".gitignore does not ignore .env files, so a future .env could be committed accidentally",
+    "description": "Run 1 confirmed this informational finding on main aeb7aa8: .gitignore had no .env entry, so a future .env could be committed accidentally (history was clean). In Run 2 on main 45f62ab the finding is FIXED: Prompt H added .env and .env.* to .gitignore.",
+    "claimed_root_cause": ".gitignore does not ignore .env files.",
+    "trace": [
+      {
+        "file": ".gitignore",
+        "line": 7,
+        "kind": "entrypoint",
+        "scope": ".gitignore",
+        "description": ".env is now ignored."
+      },
+      {
+        "file": ".gitignore",
+        "line": 8,
+        "kind": "sink",
+        "scope": ".gitignore",
+        "description": ".env.* is now ignored."
+      }
+    ],
+    "evidence": [
+      {
+        "file": ".gitignore",
+        "line": 7,
+        "description": ".env is ignored. (.env)"
+      },
+      {
+        "file": ".gitignore",
+        "line": 8,
+        "description": ".env.* is ignored. (.env.*)"
+      }
+    ],
+    "reason": "Prompt H added .env and .env.* to .gitignore (with an H comment). A future .env can no longer be committed accidentally. The finding no longer exists; the claim is disproved by the current code."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-admin-routes-no-auth",
+    "title": "Prompt H claim: admin routes have no authentication",
+    "description": "Prompt H's audit recorded admin gating as PASS, but the claim to test is that admin routes lack authentication. It is disproved.",
+    "claimed_root_cause": "Admin routes are reachable without authentication, so anyone can list, assign or act on enquiries.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 227,
+        "kind": "entrypoint",
+        "scope": "GET /admin/enquiries handler",
+        "description": "GET /admin/enquiries requires requireAuth() + requireRole('ADMIN')."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/email-jobs.ts",
+        "line": 9,
+        "kind": "sink",
+        "scope": "GET /admin/enquiry-email-jobs handler",
+        "description": "Admin email-job route is role-gated."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 227,
+        "description": "Admin list route is role-gated. (requireRole(\"ADMIN\"),)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 280,
+        "description": "A second /admin route is role-gated. (requireRole(\"ADMIN\"),)"
+      }
+    ],
+    "reason": "Every /admin/* route carries requireAuth() + requireRole('ADMIN'); the assignee check additionally requires the target to be an active ADMIN; there is no users-delete route. The claim is disproved by the code. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Every /admin/* route still carries requireAuth() + requireRole('ADMIN') on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-ai-endpoint-abuse",
+    "title": "Gist attacks 5 and 14: prompt injection / AI-endpoint abuse",
+    "description": "The target has no AI features, no model calls and no AI endpoints at all, so prompt injection and AI-endpoint abuse have no surface here.",
+    "claimed_root_cause": "An attacker abuses an AI endpoint or injects a prompt that changes the app's behaviour.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 16,
+        "kind": "entrypoint",
+        "scope": "createRouter",
+        "description": "Route table mounts only the named production routers."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 32,
+        "kind": "sink",
+        "scope": "createRouter",
+        "description": "Last mounted router; no AI endpoint anywhere in the table."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 16,
+        "description": "Route table has no AI endpoint and no demo router (10 named routers only)."
+      }
+    ],
+    "reason": "There is no AI surface in this codebase (no model calls, no completion endpoints), so the attack class does not apply. Not applicable, recorded as rejected so a future run does not re-open it. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still no AI surface on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-direct-db-access-browser",
+    "title": "Gist attack 15: direct database access from the browser",
+    "description": "The browser only talks to /api with credentials: 'same-origin'; no database credentials exist in the frontend and no row-level-security concept applies because the server mediates every access.",
+    "claimed_root_cause": "The frontend connects directly to the database, so a user can query any table.",
+    "trace": [
+      {
+        "file": "artifacts/renova/src/platform/workspace-api.ts",
+        "line": 16,
+        "kind": "entrypoint",
+        "scope": "workspaceApi client",
+        "description": "The browser only talks to /api with same-origin credentials."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 16,
+        "kind": "sink",
+        "scope": "createRouter route table",
+        "description": "The server's route table mounts all API routers; the frontend only calls /api paths."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/renova/src/platform/workspace-api.ts",
+        "line": 16,
+        "description": "Same-origin API client. (credentials: \"same-origin\",)"
+      }
+    ],
+    "reason": "The browser has no database access at all; all data flows through the server, which enforces authentication and org scoping. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still no database access from the browser on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-fake-payment-callback",
+    "title": "Gist attack 8: fake payment via a forged client callback or webhook",
+    "description": "The sandbox payment flow validates the webhook signature (HMAC), re-fetches the provider order, checks the amount against the database, and deduplicates webhook events with an advisory lock.",
+    "claimed_root_cause": "A forged payment callback marks an order paid without money moving.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 264,
+        "kind": "entrypoint",
+        "scope": "POST /billing/webhook handler",
+        "description": "Webhook HMAC is verified with timingSafeEqual before any state change."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 163,
+        "kind": "sink",
+        "scope": "POST /billing/checkout handler",
+        "description": "Provider order is re-fetched and the amount is checked against the database order."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 264,
+        "description": "HMAC verification before any state change. (!validWebhookSignature())"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 163,
+        "description": "Amount match against the DB order. (provider.amount !== order.amountMinor ||)"
+      }
+    ],
+    "reason": "A forged callback fails the HMAC, and a forged provider order fails the re-fetch/amount check; replays are deduplicated. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still HMAC + re-fetch + amount-check on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-idor-cross-org",
+    "title": "Gist attack 2: IDOR / cross-organisation access",
+    "description": "Every route re-derives ownership from the session's organisation id and returns 404 on a mismatch, so one user cannot read or act on another organisation's data.",
+    "claimed_root_cause": "Object ids in URLs are trusted, so changing an id in the URL exposes another organisation's data.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 390,
+        "kind": "entrypoint",
+        "scope": "feasibility route handler",
+        "description": "Ownership is asserted from the session's organisation id."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 227,
+        "kind": "sink",
+        "scope": "GET /admin/enquiries handler",
+        "description": "Admin routes are role-gated."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 390,
+        "description": "Ownership assertion. (assertFeasibilityOwnership())"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 227,
+        "description": "Admin role gate. (requireRole(\"ADMIN\"),)"
+      }
+    ],
+    "reason": "Ownership is re-derived from the session on every route (org-scoped SQL joins, 404 on mismatch, no existence oracle). The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Ownership is still re-derived from the session on every route on main 45f62ab; no new IDOR was found."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-live-payment-price-edit",
+    "title": "Prompt H claim: a live payment path exists and prices can be edited",
+    "description": "Prompt H recorded 'no live payment path' as PASS. The claim to test is that live payments can be taken or prices manipulated. It is disproved.",
+    "claimed_root_cause": "The payment flow accepts client-supplied amounts or runs against the live Razorpay key.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/sandbox-payment.ts",
+        "line": 5,
+        "kind": "entrypoint",
+        "scope": "sandbox enforcement",
+        "description": "Production env or a non-sandbox mode throws before any payment logic."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 144,
+        "kind": "sink",
+        "scope": "POST /billing/checkout handler",
+        "description": "The checkout amount always comes from the sandbox product row in the database."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/sandbox-payment.ts",
+        "line": 5,
+        "description": "Live payments refused by configuration (production env or a non-test key throws)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 144,
+        "description": "Amount is read from the database product, never from the client. (amountMinor: product.amountMinor,)"
+      }
+    ],
+    "reason": "Live payments are refused by configuration (production env or a non-test key throws 503), the amount is read from the database, and the provider order is re-fetched and amount-checked. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still sandbox-only on main 45f62ab; checkout amount is still server-derived."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-live-secrets-in-git",
+    "title": "Candidate: live secrets are committed to git history",
+    "description": "A history sweep for sk_live_, sk_test_, AKIA, ghp_, BEGIN PRIVATE KEY, service_role, RESEND_API_KEY and DATABASE_URL values found no live secret. The only RESEND_API_KEY/DATABASE_URL hits are environment-name references and TEST-ONLY placeholders.",
+    "claimed_root_cause": "A real API key, database URL or private key is committed in the repository.",
+    "trace": [
+      {
+        "file": ".gitignore",
+        "line": 7,
+        "kind": "entrypoint",
+        "scope": ".gitignore",
+        "description": ".env is ignored."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/email.ts",
+        "line": 37,
+        "kind": "sink",
+        "scope": "getEmailBrand",
+        "description": "Configuration comes from the environment, not from committed values."
+      }
+    ],
+    "evidence": [
+      {
+        "file": ".gitignore",
+        "line": 7,
+        "description": ".env is ignored, so a .env cannot be committed. (.env)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/email.ts",
+        "line": 37,
+        "description": "Secrets are read only via process.env. (process.env.RENOVA_PRODUCT_NAME?.trim() ...)"
+      }
+    ],
+    "reason": "The sweep found zero live secrets in history; the two suspicious-looking hits are 30-character TEST-ONLY placeholders. The claim is disproved. (The missing .gitignore .env rule is a separate confirmed informational finding.) Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still zero live secrets: a repo-wide grep for sk_/AKIA/ghp_/private-key patterns returns only false positives (the firm name 'dsk-legal', CSS 'mask-image'), and no .env file exists in the repo. The missing .gitignore .env rule (the separate Run 1 informational finding) is now FIXED - .env is ignored."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-mass-assignment-promotion",
+    "title": "Gist attack 6: self-promotion via mass assignment",
+    "description": "All writes use explicit Zod-parsed whitelisted fields; no ...req.body spread reaches a database create or update.",
+    "claimed_root_cause": "A client can add role: 'ADMIN' (or similar) to a request body and have it stored.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 124,
+        "kind": "entrypoint",
+        "scope": "POST /enquiries handler",
+        "description": "Input is Zod-parsed before any write."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.ts",
+        "line": 23,
+        "kind": "sink",
+        "scope": "registrationIdentity",
+        "description": "The role is derived server-side; no role field is read from the client."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.ts",
+        "line": 23,
+        "description": "Role is derived server-side from the participant type. (export function registrationIdentity(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 124,
+        "description": "Writes use Zod-parsed whitelisted fields. (const input = enquirySchema.parse(request.body);)"
+      }
+    ],
+    "reason": "No mass assignment exists: every write lists explicit fields from a Zod-parsed object, and the role is derived server-side. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still no mass assignment on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-negative-quantity",
+    "title": "Gist attack 10: negative or zero quantities",
+    "description": "All numeric inputs are server-validated as positive and bounded: opportunity memberCount, profile numbers, sandbox amountMinor, retentionDays, feasibility integers and enquiry experienceYears.",
+    "claimed_root_cause": "A negative quantity (members, amount, days) is accepted and corrupts state or pricing.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 23,
+        "kind": "entrypoint",
+        "scope": "sandbox product schema",
+        "description": "Amounts are validated as positive integers at the boundary."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 306,
+        "kind": "sink",
+        "scope": "webhook payload schema",
+        "description": "Webhook amounts are likewise positive integers."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 23,
+        "description": "Amount is a positive bounded integer. (amountMinor: z.number().int().positive().max(100000000),)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 306,
+        "description": "Webhook amount is a positive integer. (amount: z.number().int().positive(),)"
+      }
+    ],
+    "reason": "Negative or zero values are rejected by Zod at the boundary on every numeric input checked. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still positive-and-bounded numeric validation on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-opportunities-ilike-wildcard",
+    "title": "Prompt H minor: unescaped %/_ in the opportunities ilike search is a vulnerability",
+    "description": "The opportunities search interpolates input.q and input.location into %...% without escaping, unlike the admin enquiry search which escapes. As a vulnerability claim it is disproved: no boundary is crossed.",
+    "claimed_root_cause": "A % or _ in the search query leaks data the caller should not see.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 66,
+        "kind": "entrypoint",
+        "scope": "escapeIlike",
+        "description": "H added escapeIlike: \\, %, and _ are escaped with a backslash."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 82,
+        "kind": "sink",
+        "scope": "GET /opportunities handler",
+        "description": "The search pattern is passed as a bound parameter, so LIKE wildcards cannot enumerate the directory."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 66,
+        "description": "escapeIlike escapes backslash, %, and _. (function escapeIlike(value: string): string {)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 82,
+        "description": "The escaped value is used as a bound parameter in the ilike pattern."
+      }
+    ],
+    "reason": "A % query returns at most the same PUBLISHED set the unfiltered list already returns, so no additional data is disclosed. It is a correctness nit (a % search matches everything), not a vulnerability. Recorded as a hardening note, not a finding. Re-verified in Run 2 on main 45f62ab (K, H, L merged). UPDATE: Prompt H FIXED the underlying nit in Run 2 - escapeIlike now exists and is used in the opportunities search (and the admin searches). The wildcard can no longer match everything; the claim remains rejected and the nit is closed."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-otp-brute-force",
+    "title": "Gist attack 11: login-code (OTP) guessing",
+    "description": "Email OTPs are 6 digits, but guessing is bounded: at most 5 failed attempts per token, a 10-minute expiry, single-use consumption, HMAC binding to the user, and per-account rate limits (10 per 10 minutes for verify, 10 per 15 minutes for login).",
+    "claimed_root_cause": "A 6-digit OTP can be brute-forced because attempts are unlimited.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 16,
+        "kind": "entrypoint",
+        "scope": "EMAIL_OTP_MAX_ATTEMPTS",
+        "description": "At most 5 failed attempts per token."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 99,
+        "kind": "sink",
+        "scope": "OTP consume",
+        "description": "Consumption is conditional on the attempt cap, with single-use and a 10-minute expiry."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 16,
+        "description": "OTP attempt cap is 5 per token. (export const EMAIL_OTP_MAX_ATTEMPTS = 5;)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 99,
+        "description": "Consume is conditional on the attempt cap. ((token.failedAttempts ?? 0) < EMAIL_OTP_MAX_ATTEMPTS)"
+      }
+    ],
+    "reason": "Five attempts per token plus a 10-minute expiry plus per-account rate limits make guessing a 6-digit code infeasible (at most a handful of guesses per token lifetime). The claim is disproved. (The X-Forwarded-For caveat on IP-keyed limits is a separate needs_validation record.) Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still 5 attempts per token plus a 10-minute expiry plus per-account rate limits on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-passwords-plaintext",
+    "title": "Prompt H claim: passwords are stored in plain text",
+    "description": "Prompt H recorded password hashing as PASS. The claim to test is that passwords are stored or compared in plain text. It is disproved.",
+    "claimed_root_cause": "The password column holds the raw password, or login compares it directly.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 36,
+        "kind": "entrypoint",
+        "scope": "PASSWORD_SCRYPT",
+        "description": "Scrypt parameters are pinned (N=16384, r=8, p=1, 64-byte key)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 46,
+        "kind": "sink",
+        "scope": "hashPassword",
+        "description": "Passwords are stored as salt:derived scrypt hashes and compared with timingSafeEqual."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 36,
+        "description": "Scrypt parameters are pinned (H Task 7.2). (export const PASSWORD_SCRYPT = Object.freeze({)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 46,
+        "description": "Passwords are hashed with scryptSync and a per-user salt."
+      }
+    ],
+    "reason": "Passwords are stored as salt:derived scrypt hashes and compared with timingSafeEqual. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still scrypt-hashed on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-privacy-status-no-rate-limit",
+    "title": "Candidate: GET /privacy/requests/:reference/status has no rate limit, so status tokens can be brute-forced",
+    "description": "The privacy-request status endpoint carries no rate limit. As a brute-force claim it is disproved for the same reason as the reset token.",
+    "claimed_root_cause": "An attacker can guess privacy-request status tokens because the endpoint is not rate-limited.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 30,
+        "kind": "entrypoint",
+        "scope": "rateLimitStandardRequest",
+        "description": "Every non-health route gets the standard tier (100/min per IP)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 36,
+        "kind": "sink",
+        "scope": "rateLimitStandardRequest",
+        "description": "The global 1000/min bucket bounds distributed guessing."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 30,
+        "description": "Standard tier applies to all non-health routes: STANDARD_REQUEST 100/min per IP."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 36,
+        "description": "STANDARD_REQUEST_GLOBAL 1000/min bounds a distributed flood."
+      }
+    ],
+    "reason": "A 256-bit token cannot be guessed in practice; the endpoint leaks nothing on a wrong guess. The claim is disproved as a vulnerability. Re-verified in Run 2 on main 45f62ab (K, H, L merged). UPDATE: Prompt L added the standard tier, so the status endpoint now has a rate limit (100/min per IP) where Run 1 found none. The brute-force claim remains rejected (a 256-bit token cannot be guessed). The REMAINING gap - the 90-day TTL and no per-token attempt cap - is a separate new confirmed finding (privacy-status-token-long-lived-no-attempt-cap, low)."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-race-condition-check-then-act",
+    "title": "Gist attack 9: race conditions on check-then-act paths",
+    "description": "Every check-then-act path uses an advisory lock, a conditional update or a unique constraint: enquiry dedup, OTP verify, reset consume, privacy verify, checkout idempotency, webhook events, interest submit, opportunity publish/close and feasibility transitions.",
+    "claimed_root_cause": "Two concurrent requests can both pass a check and both act (double verify, double interest, double payment).",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 207,
+        "kind": "entrypoint",
+        "scope": "replaceVerificationOtp",
+        "description": "The user row is locked FOR UPDATE, serialising the cooldown and the token replacement."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 99,
+        "kind": "sink",
+        "scope": "OTP consume",
+        "description": "Consumption is a conditional update, not an unguarded check-then-act."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 207,
+        "description": "OTP/token paths lock the user row FOR UPDATE before the check-then-act. (.for(\"update\");)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-tokens.ts",
+        "line": 99,
+        "description": "OTP consume is a conditional update bounded by the 5-attempt cap."
+      }
+    ],
+    "reason": "All the named check-then-act paths are guarded by a lock, a conditional update or a unique constraint. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). The named check-then-act paths remain guarded on main 45f62ab. NOTE: the document-cap race is a SEPARATE new finding (feasibility-document-cap-race-toctou, confirmed medium) - it is a path Run 1 did not name, and it is recorded as its own finding, not as a reversal of this rejection."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-registration-creates-admin",
+    "title": "Prompt H claim: registration can create an admin",
+    "description": "Prompt H recorded that registration cannot create an admin. The claim to test is that signup can self-promote to ADMIN. It is disproved.",
+    "claimed_root_cause": "The signup payload lets the caller choose the ADMIN role.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.ts",
+        "line": 1,
+        "kind": "entrypoint",
+        "scope": "REGISTRATION_PARTICIPANTS",
+        "description": "The fixed participant list excludes ADMIN."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.test.ts",
+        "line": 10,
+        "kind": "sink",
+        "scope": "registration participants test",
+        "description": "A test pins that ADMIN is not in the participant list."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.ts",
+        "line": 1,
+        "description": "Participant list excludes ADMIN. (export const REGISTRATION_PARTICIPANTS = [)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/role-policy.test.ts",
+        "line": 10,
+        "description": "Test pins that ADMIN cannot register. (assert.equal(REGISTRATION_PARTICIPANTS.includes(\"ADMIN\" as never), false);)"
+      }
+    ],
+    "reason": "No role field is read from the client at signup; the role is derived server-side from a fixed participant list that excludes ADMIN, and a test pins that. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still no self-promotion to ADMIN on main 45f62ab."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-reset-password-no-rate-limit",
+    "title": "Candidate: POST /auth/reset-password has no rate limit, so tokens can be brute-forced",
+    "description": "The reset-password route carries no rate limit. As a brute-force claim it is disproved: the token space is too large to guess.",
+    "claimed_root_cause": "An attacker can guess reset tokens because the endpoint is not rate-limited.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 164,
+        "kind": "entrypoint",
+        "scope": "rateLimitResetPassword",
+        "description": "L added a per-token (5/hr) + per-IP (50/hr) limit on reset-password."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 182,
+        "kind": "sink",
+        "scope": "RESET_PASSWORD policy",
+        "description": "The token is hashed before bucketing, so the bucket key leaks nothing."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 164,
+        "description": "Reset-password now has a rate limiter (Prompt L). (async function rateLimitResetPassword(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 182,
+        "description": "RESET_PASSWORD policy: 5/hr per token, per-IP 50/hr."
+      }
+    ],
+    "reason": "Guessing a 256-bit single-use token is infeasible with or without a rate limit; the missing rate limit is at most a minor abuse-control gap (an attacker can trigger reset emails), not a brute-force vulnerability. The claim is disproved as a vulnerability. Re-verified in Run 2 on main 45f62ab (K, H, L merged). UPDATE: Prompt L ADDED the RESET_PASSWORD limit (5/hr per token, per-IP 50/hr), so the minor abuse-control gap Run 1 noted (an attacker triggering reset emails) is now closed too. The brute-force claim remains rejected (a 256-bit single-use token is infeasible to guess with or without a rate limit)."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-scrypt-params-unpinned",
+    "title": "Prompt H minor: scrypt parameters are unpinned, so password hashing is weak",
+    "description": "hashPassword calls scryptSync(password, salt, 64) without explicit N/r/p, and the password floor is 8 characters. As a vulnerability claim it is disproved.",
+    "claimed_root_cause": "Default scrypt parameters are weak, so hashes are cheap to brute-force.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 30,
+        "kind": "entrypoint",
+        "scope": "PASSWORD_SCRYPT comment",
+        "description": "H pinned the scrypt parameters explicitly (Task 7.2)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 37,
+        "kind": "sink",
+        "scope": "PASSWORD_SCRYPT",
+        "description": "N=16384, r=8, p=1, 64-byte key, maxmem 64 MB - exactly Node's defaults, now written out."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 30,
+        "description": "Comment: pinned scrypt parameters (Prompt H, Task 7.2), exactly Node's defaults (N=16384, r=8, p=1)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 37,
+        "description": "N is pinned to 16384. (N: 16384,)"
+      }
+    ],
+    "reason": "Node's scryptSync defaults (N=16384, r=8, p=1) are the standard recommended values, and an 8-character floor meets the NIST minimum. Pinning the parameters explicitly is a hardening note, not a vulnerability. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). UPDATE: Prompt H PINNED the parameters (Task 7.2), so the hardening note is now closed; existing hashes still verify. The claim remains rejected."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-sql-injection-unvalidated-input",
+    "title": "Prompt H claim: SQL injection through unvalidated input",
+    "description": "Prompt H recorded Zod + Drizzle validation as PASS. The claim to test is that unvalidated input reaches SQL. It is disproved.",
+    "claimed_root_cause": "User input is interpolated into SQL without validation or parameterisation.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 124,
+        "kind": "entrypoint",
+        "scope": "POST /enquiries handler",
+        "description": "Input is Zod-parsed before any database access."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 321,
+        "kind": "sink",
+        "scope": "PATCH /admin/enquiries/:id handler",
+        "description": "Filters use Drizzle eq() with bound values."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 124,
+        "description": "Every database route Zod-parses its input first. (const input = enquirySchema.parse(request.body);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 321,
+        "description": "Queries are Drizzle-parameterised (eq() with bound values); no user input is interpolated into SQL."
+      }
+    ],
+    "reason": "Every database route Zod-parses its input first and Drizzle parameterises the queries; the only raw sql() calls are advisory locks, counters and enum lists with bound values. No user input is interpolated into SQL. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still Zod + Drizzle-parameterised on main 45f62ab; no string-interpolated SQL with user input was found."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-stored-xss-user-content",
+    "title": "Gist attack 1: stored XSS through user content",
+    "description": "User-supplied content (society names, enquiry messages, profile fields) is rendered in React, which escapes all interpolations, and in HTML email, where values are escaped. No user-controlled dangerouslySetInnerHTML exists.",
+    "claimed_root_cause": "User input is rendered as HTML without escaping, so a stored script executes for other users.",
+    "trace": [
+      {
+        "file": "artifacts/renova/src/platform/LiveWorkspace.tsx",
+        "line": 1436,
+        "kind": "entrypoint",
+        "scope": "profile field rendering",
+        "description": "User content is rendered as React-escaped text, not as HTML."
+      },
+      {
+        "file": "artifacts/renova/src/platform/LiveWorkspace.tsx",
+        "line": 1678,
+        "kind": "sink",
+        "scope": "profile field rendering",
+        "description": "Same pattern elsewhere: String(value) inside JSX, which React escapes."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/renova/src/platform/LiveWorkspace.tsx",
+        "line": 1436,
+        "description": "Profile fields are rendered as React-escaped text. (: String(value)})"
+      },
+      {
+        "file": "artifacts/renova/src/platform/LiveWorkspace.tsx",
+        "line": 1678,
+        "description": "A second text rendering of user content. (<strong>{String(value)}</strong>)"
+      }
+    ],
+    "reason": "React escapes every interpolation and email HTML escapes user values; the single dangerouslySetInnerHTML uses developer-supplied config, not user data. The claim is disproved. Re-verified in Run 2 on main 45f62ab (K, H, L merged). UPDATE: a repo-wide grep finds NO dangerouslySetInnerHTML anywhere in the frontend or API src on main 45f62ab (Run 1 noted one developer-supplied instance; it is gone). React escapes every interpolation and email HTML escapes user values. The claim remains rejected."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "h-upload-validation",
+    "title": "Gist attack 12: uploading a malicious file",
+    "description": "Feasibility document uploads enforce an allowlist (PDF/JPEG/PNG), verify the content by magic bytes, cap files at 10 MB, store them in a private Blob bucket and serve downloads with Content-Disposition: attachment.",
+    "claimed_root_cause": "An attacker uploads an HTML/SVG/script file that executes when another user opens it.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 526,
+        "kind": "entrypoint",
+        "scope": "POST /feasibility/:id/documents handler",
+        "description": "express.raw() enforces the content-type allowlist and the 10 MB limit (non-listed type -> 415)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 571,
+        "kind": "sink",
+        "scope": "POST /feasibility/:id/documents handler",
+        "description": "Magic bytes are verified (documentContentMatchesType) before storage; files go to a private Blob bucket."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 107,
+        "description": "Content-type allowlist: PDF, JPEG, PNG."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 526,
+        "description": "Parser enforces the allowlist and the 10 MB cap. (type: [\"application/pdf\", \"image/jpeg\", \"image/png\"],)"
+      }
+    ],
+    "reason": "Type allowlist plus magic-byte verification plus private storage plus attachment disposition means an uploaded file cannot be served as executable content. The claim is disproved. (The missing quota on uploads is a separate confirmed low finding.) Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still allowlist + magic bytes + private storage on main 45f62ab. UPDATE: the missing quota on uploads (the separate Run 1 confirmed low finding F6) is now FIXED - L added the 20/day + hard 20-document cap."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "legacy-demo-api-unauthenticated",
+    "title": "Unauthenticated legacy demo API: read and write fictional society/project data that the live workspace renders as real",
+    "description": "Run 1 confirmed this finding on main aeb7aa8: six unauthenticated demo endpoints (dashboard, projects, professionals, regulations, and more) read and wrote fictional society data that the live workspace rendered as real, and the finding was confirmed live in production. In Run 2 on main 45f62ab the finding is FIXED: Prompt H deleted the demo API (routes/renova.ts removed, no renovaRouter mounted), and the live production check returns 404 for GET /api/dashboard with no demo data.",
+    "claimed_root_cause": "An unauthenticated legacy demo API (renovaRouter) is mounted under /api with no auth.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 21,
+        "kind": "entrypoint",
+        "scope": "createRouter",
+        "description": "Comment confirms no renovaRouter is mounted: 'no renovaRouter here - Prompt H deleted the legacy demo API'."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 16,
+        "kind": "sink",
+        "scope": "createRouter",
+        "description": "All 10 mounted routers are named (health, standardRateLimit, auth, opportunities, enquiries, privacy, profiles, feasibility, workspace, sandboxBilling, emailJobs); no demo router is mounted anywhere."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 21,
+        "description": "No renovaRouter mounted (comment: Prompt H deleted the legacy demo API)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/index.ts",
+        "line": 16,
+        "description": "Route table mounts only the named production routers; no demo router."
+      }
+    ],
+    "reason": "Prompt H deleted routes/renova.ts (the file does not exist on main 45f62ab) and removed the renovaRouter mount; a repo-wide grep for renovaRouter finds only the explanatory comment. The live production check returns 404 for GET /api/dashboard with no demo data. The vulnerability no longer exists; the claim is disproved by the current code and by the live 404."
+  },
+  {
+    "verdict": "rejected",
+    "fingerprint": "missing-security-headers",
+    "title": "No security headers on either side: no CSP, HSTS, X-Frame-Options, X-Content-Type-Options or Referrer-Policy",
+    "description": "Run 1 confirmed this finding on main aeb7aa8: neither the API nor the frontend set any security headers. In Run 2 on main 45f62ab the finding is FIXED: Prompt H added the headers on the API (renova-app.ts) and on the frontend (vercel.json). The API middleware is scoped to /api only; the frontend config covers the site itself.",
+    "claimed_root_cause": "Neither the API nor the frontend sets CSP, HSTS, X-Frame-Options, X-Content-Type-Options, or Referrer-Policy.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 72,
+        "kind": "entrypoint",
+        "scope": "createApp",
+        "description": "API sets HSTS, nosniff, X-Frame-Options DENY, Referrer-Policy, and CSP (default-src 'none'; frame-ancestors 'none') on /api."
+      },
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 3,
+        "kind": "sink",
+        "scope": "vercel.json headers",
+        "description": "Frontend sets the same five headers for /(.*)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 72,
+        "description": "API security headers: HSTS max-age=31536000; includeSubDomains, nosniff, X-Frame-Options DENY, Referrer-Policy no-referrer, CSP default-src 'none'; frame-ancestors 'none'."
+      },
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 3,
+        "description": "Frontend headers block: the same five headers for /(.*), with a CSP (script-src 'self' + one SHA-256 hash, no unsafe-inline)."
+      }
+    ],
+    "reason": "Prompt H added the five security headers on both sides: the API middleware (renova-app.ts:72-79) and the frontend vercel.json (:3-23). The headers are present and restrictive (no unsafe-inline, no wildcard, frame-ancestors 'none'). The finding no longer exists; the claim is disproved by the current code. Note: the CSP still allows Google Fonts (Prompt F, fonts not self-hosted) - a known separate item, not a missing-header finding."
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "neon-backup-recovery-unverified",
+    "title": "Neon backup / recovery is unverified (production baseline is now verified)",
+    "description": "The production database baseline half is now VERIFIED (operator-verified 28 Nov 2026: the production migration ran and was checked - 9 journal rows, 31 tables, 61 columns across the 6 key tables). What remains unverified is backup/recovery: the backup runbook states 'no backup/recovery is configured anywhere in the repo', Neon point-in-time recovery (PITR) is CAN'T TELL pending an owner email-verification step, and restore rehearsals are 'prepared, not run'. No backup code or schedule exists in the repo.",
+    "claimed_root_cause": "No backup/recovery is configured anywhere in the repo (per the backup runbook); PITR/retention and restore rehearsals are still unverified, although the production baseline is now verified.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/health.ts",
+        "line": 41,
+        "kind": "entrypoint",
+        "scope": "GET /readyz handler",
+        "description": "Readiness endpoint (the production DB it checks is now migrated and verified)."
+      },
+      {
+        "file": "docs/backup-recovery-runbook-2026-11-26.md",
+        "line": 32,
+        "kind": "propagation",
+        "scope": "backup-recovery-runbook",
+        "description": "Verdict: no backup/recovery is configured in the repo."
+      },
+      {
+        "file": "docs/backup-recovery-runbook-2026-11-26.md",
+        "line": 37,
+        "kind": "sink",
+        "scope": "backup-recovery-runbook",
+        "description": "Whether the Neon project has PITR, what its retention is, and whether a restore rehearsal has run are all still open."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "docs/backup-recovery-runbook-2026-11-26.md",
+        "line": 32,
+        "description": "Verdict: no backup/recovery is configured in the repo."
+      },
+      {
+        "file": "docs/backup-recovery-runbook-2026-11-26.md",
+        "line": 37,
+        "description": "PITR status and retention are CAN'T TELL pending an owner email-verification step."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/health.ts",
+        "line": 41,
+        "description": "Readiness endpoint. (router.get(\"/readyz\", async (_req, res) => {)"
+      }
+    ],
+    "blockers": [
+      "deployment: Neon console access is owner-only; backups/PITR status and retention are not visible from the repo.",
+      "owner_action: The owner must complete the Neon email-verification step, confirm PITR/retention, and run restore rehearsal A on a branch and record the result."
+    ],
+    "validation_plan": {
+      "deployment": "In the Neon console, confirm whether PITR is enabled on the production branch and its retention; run restore rehearsal A (from docs/backup-recovery-runbook-2026-11-26.md) on a branch and record the result.",
+      "local": "Record the PITR/retention answer and the rehearsal result in the repo (or in the audit follow-up)."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "node-brotli-cve-2026-111497-runtime",
+    "title": "Production Node.js version vs CVE-2026-111497 (Node.js Brotli, critical 9.2, CISA KEV): runtime version is unknown",
+    "description": "CVE-2026-111497 ('Node2Shell') is a critical (CVSS 9.2) Brotli decompression flaw in Node.js, added to the CISA Known Exploited Vulnerabilities catalog on 27 Oct 2026 and fixed in Node 22.23.4 / 24.22.1 / 26.12.1 on 21 Oct 2026. The API inflates Brotli request bodies by default (express.json()/urlencoded() with default inflate, renova-app.ts:49-50), so the vulnerable code path exists in source. But no package.json in the repo pins a Node version (no 'engines' field anywhere) and the API server has no vercel.json, so the production Node version is unknown and this cannot be settled from source. The VM used for this audit runs Node v24.22.1 (patched), which says nothing about production. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still not resolvable from the repo: no engines field in any package.json, and the production Node version is Vercel-side.",
+    "claimed_root_cause": "If production runs an unpatched Node version, a malicious Brotli-compressed request body could trigger the CVE-2026-111497 flaw (remote code execution per the advisory).",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 63,
+        "kind": "entrypoint",
+        "scope": "createApp",
+        "description": "Brotli inflation path exists (default inflate)."
+      },
+      {
+        "file": "artifacts/api-server/package.json",
+        "line": 1,
+        "kind": "propagation",
+        "scope": "package.json",
+        "description": "No engines pin for the Node version."
+      },
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 33,
+        "kind": "sink",
+        "scope": "vercel.json rewrites",
+        "description": "API host is a separate Vercel project."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 63,
+        "description": "Brotli inflation path exists (default inflate). (app.use(express.json({ limit: \"256kb\", strict: true })));)"
+      },
+      {
+        "file": "artifacts/api-server/package.json",
+        "line": 1,
+        "description": "No engines pin for the Node version."
+      },
+      {
+        "file": "artifacts/renova/vercel.json",
+        "line": 33,
+        "description": "API host is a separate Vercel project. (\"destination\": \"https://api-server-delta-teal.vercel.app/api/:path*\")"
+      }
+    ],
+    "blockers": [
+      "environment: Production Node.js version is not in the repo and cannot be read from source.",
+      "deployment: The Vercel Node.js runtime version for the api-server project must be read from the Vercel dashboard or a deployment log."
+    ],
+    "validation_plan": {
+      "deployment": "1. In the Vercel dashboard, open the api-server project settings and read the Node.js version (or read it from a recent deployment log).\n2. Confirm the version is >=22.23.4, >=24.22.1 or >=26.12.1 (the patched lines). If it is older, upgrade and redeploy.\n3. If the Replit autoscale deployment (.replit) is also live, confirm its Node version too (it declares modules = ['nodejs-24'], which is the 24 line, but the exact patch version is unknown)."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "privacy-request-existence-oracle",
+    "title": "POST /privacy/requests reveals whether an email has an open privacy request of a given type",
+    "description": "Anyone (unauthenticated) can submit a privacy request for any email address. If that email already has an open non-pending request of the same type, the response returns the existing request's status (SUBMITTED / IN_REVIEW / MORE_INFORMATION_REQUIRED) and its reference; if there is no open request, the response is IDENTITY_PENDING / 'Check your email'. That lets an attacker probe whether a specific person has filed an ACCESS, CORRECTION, or DELETION request - i.e. whether they are exercising DPDP rights - and learn the request's reference. The reference alone grants nothing further (status lookup needs the 256-bit status token; verification needs the emailed token), and probing is rate-limited (5/hr per email, 50/hr per IP), so this is metadata disclosure, not account takeover. Secondary effect: re-submitting against an IDENTITY_PENDING request rotates the victim's verification token and re-sends them a verification email (token invalidation + inbox noise for the victim, though not observable by the attacker).",
+    "root_cause": "The duplicate-protection path echoes the existing row's status/reference instead of returning a neutral response.",
+    "intended_behavior": "An unauthenticated caller always receives the same neutral 202 response regardless of whether an open request exists for that email and type; the real status is revealed only to the authenticated owner or via the status-token endpoint.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 325,
+        "kind": "entrypoint",
+        "scope": "POST /privacy/requests handler",
+        "description": "POST /privacy/requests has no auth middleware (contrast the admin routes in the same file)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 348,
+        "kind": "propagation",
+        "scope": "POST /privacy/requests handler",
+        "description": "Inside a transaction, looks up an existing request by (email, type) with a non-terminal status."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 392,
+        "kind": "propagation",
+        "scope": "POST /privacy/requests handler",
+        "description": "Duplicate branch: any other open request is returned as-is (return { request: existing, ... })."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 465,
+        "kind": "sink",
+        "scope": "POST /privacy/requests handler",
+        "description": "The 202 response returns reference and status, with the message branching on status (IDENTITY_PENDING -> 'Check your email to verify this request', anything else -> 'Your request has been submitted')."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 325,
+        "description": "POST /privacy/requests has no auth middleware. (router.post(\"/privacy/requests\", ...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 348,
+        "description": "Duplicate lookup by (email, type) with a non-terminal status. (existing request lookup inside the transaction)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 392,
+        "description": "Open duplicate is returned as-is. (return { request: existing, ... })"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 465,
+        "description": "202 response echoes the existing reference and status. (reference: result.request.reference, status: result.request.status)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/privacy-policy.ts",
+        "line": 42,
+        "description": "Terminal statuses are only FULFILLED, REJECTED, CLOSED - so the oracle fires for SUBMITTED, IN_REVIEW, and MORE_INFORMATION_REQUIRED."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/auth-rate-limit.ts",
+        "line": 40,
+        "description": "Probing is throttled: PRIVACY_REQUEST 5/hr per email (per-IP bucket is 10x). (PRIVACY_REQUEST: { limit: 5, windowMs: 1h })"
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "No authentication is required: anyone can submit a privacy request for any email address."
+      },
+      {
+        "kind": "data_state",
+        "description": "The target email has an open non-pending request of the submitted type (SUBMITTED, IN_REVIEW, or MORE_INFORMATION_REQUIRED)."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Unauthenticated; POST /privacy/requests with a victim's email and a type (ACCESS, CORRECTION, or DELETION).",
+      "payloads": [
+        "POST /privacy/requests { email: victim@example.com, type: DELETION }"
+      ],
+      "instructions": [
+        "Against a local instance, submit a privacy request for an email that has an open DELETION request.",
+        "Observe the 202 response: it contains the existing request's reference and status (for example IN_REVIEW).",
+        "Submit for an email with no open request: the response is IDENTITY_PENDING / 'Check your email'.",
+        "After the fix, repeat: both cases return the same neutral IDENTITY_PENDING response."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the duplicate branch returns { request: existing } and the 202 response echoes reference + status. Confidence is high on the mechanism; the live response was not observed."
+    },
+    "remediation": {
+      "strategy": "Return a neutral response to unauthenticated callers whenever a duplicate exists; reveal the real status only to the authenticated owner or via the status-token endpoint.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/privacy.ts",
+          "fixed_code": "// In the duplicate branch, always return 202 { status: \"IDENTITY_PENDING\", message: \"Check your email...\" } with no existing reference/status - the same shape regardless of duplicate state. Keep the resend-token behaviour server-side.\n// Reveal the real status only to the authenticated owner (the selfRequest path already exists) or via the status-token endpoint.\n// Also consider not rotating the pending verification token on an unauthenticated duplicate submission (or rate-limiting resends separately)."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Probing needs only an email + type guess and one request per probe, but is throttled to 5/hr per email and 50/hr per IP."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Metadata only - whether a named person has an open ACCESS/CORRECTION/DELETION request and its reference - not data access, account takeover, or any state change to the request itself."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The duplicate branch returning the existing request and the 202 response echoing reference + status are directly visible in source. The live response was not observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "privacy-status-token-long-lived-no-attempt-cap",
+    "title": "Privacy status token is a 90-day bearer with no per-token attempt cap, and a single admin can bypass email-ownership proof",
+    "description": "Two parts. (a) The status token is a 32-byte random bearer (256-bit, so brute force is infeasible - this is NOT a brute-force claim) that lives 90 days, is never rotated, and has no failed-attempt counter. The status endpoint GET /privacy/requests/:reference/status has no privacy-specific rate limit (no rateLimitPrivacyRequest call, unlike submit and verify) - but it is NOT un-rate-limited: the Prompt L standard tier (100/min per IP, 1000/min global) applies to all non-health routes. The real exposure is a leaked token (URL in browser history, logs, referer, or a shared screenshot of the verification email link) granting read access to that request's status/history (including email + details) for three months. (b) Separately, the admin out-of-band verify lets a single ADMIN mark any IDENTITY_PENDING request verified on a free-text note (>=2 chars) and returns the new status token - so one compromised admin account can bypass email-ownership proof for an ACCESS/CORRECTION/DELETION request with no dual control or evidence requirement (an audit event is recorded).",
+    "root_cause": "Long-lived, non-rotating bearer token with no per-token attempt/lockout accounting, carried in a URL; a documented but single-person override path for verification.",
+    "intended_behavior": "Status tokens are short-lived (7-30 days), rotated on each successful view or status change, with a failed-attempt counter + lockout and a privacy-specific rate limit; out-of-band verification requires a second admin approval or attached evidence.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 598,
+        "kind": "entrypoint",
+        "scope": "GET /privacy/requests/:reference/status handler",
+        "description": "Status endpoint has no rateLimitPrivacyRequest call (contrast submit :329 and verify :493) and no failed-attempt tracking on the status token."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/privacy-tokens.ts",
+        "line": 16,
+        "kind": "propagation",
+        "scope": "PRIVACY_STATUS_TOKEN_TTL_MS",
+        "description": "Status token lives 90 days, is randomBytes(32), and is never rotated."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 930,
+        "kind": "sink",
+        "scope": "Admin out-of-band verify",
+        "description": "A single ADMIN, free-text note (>=2 chars), marks any IDENTITY_PENDING request verified and returns the new status token - no dual control, no method evidence beyond the note."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/privacy-tokens.ts",
+        "line": 16,
+        "description": "Status token TTL is 90 days. (export const PRIVACY_STATUS_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 598,
+        "description": "Status endpoint has no rateLimitPrivacyRequest call and no failed-attempt tracking. (router.get(\"/privacy/requests/:reference/status\", ...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 329,
+        "description": "Contrast: submit DOES call rateLimitPrivacyRequest."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 493,
+        "description": "Contrast: verify DOES call rateLimitPrivacyRequest."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 163,
+        "description": "The status view returns the request's email + details (publicRequestView)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 930,
+        "description": "Admin out-of-band verify: a single ADMIN marks any IDENTITY_PENDING request verified and returns the new status token."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 111,
+        "description": "The verify note needs only >=2 free-text chars (adminPrivacyVerifySchema)."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 11,
+        "description": "Correction: the status endpoint is NOT un-rate-limited - the standard tier (100/min per IP) applies to all non-health routes."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Status token is a bearer (no session needed); the admin path needs an ADMIN session."
+      },
+      {
+        "kind": "data_state",
+        "description": "Token leaked via URL (history/logs/referer/screenshot), or an admin account compromised."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Possess a leaked status token (from a URL in history/logs/referer/screenshot), or a compromised admin account.",
+      "payloads": [
+        "GET /privacy/requests/PRV-YYYY-XXXXXXXXXX/status?token=<leaked 256-bit token>",
+        "POST /admin/privacy-requests/:reference/verify (as ADMIN, free-text note)"
+      ],
+      "instructions": [
+        "Against a local instance, leak a status token and use it to read the request's status/history for up to 90 days.",
+        "As an admin, mark an IDENTITY_PENDING request verified with a 2-character note and observe the new status token returned.",
+        "After the fix, repeat: the token is short-lived/rotated and out-of-band verify needs a second admin or evidence."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the 90-day TTL and the absence of a privacy-specific limit/attempt cap on the status endpoint are directly visible, and the admin out-of-band verify is a single-admin free-text path. Confidence is high on the mechanism; the live leak/compromise was not observed."
+    },
+    "remediation": {
+      "strategy": "Shorten the status-token TTL and rotate it; add a per-token attempt cap and a privacy-specific rate limit; move the token out of the URL; require dual control for out-of-band verification.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/lib/privacy-tokens.ts",
+          "fixed_code": "export const PRIVACY_STATUS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (or 7 days); rotate on each successful status view or status change."
+        },
+        {
+          "file_name": "artifacts/api-server/src/routes/privacy.ts",
+          "fixed_code": "// Add a failed-attempt counter + lockout and rateLimitPrivacyRequest to the status GET; move the token to a header/body instead of the URL.\n// Require a second admin approval or attached evidence for out-of-band verification."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Needs a token leak (URL in history/logs/referer/screenshot) or an admin compromise."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "Privacy-request contents disclosure (email + details); bypass of email-ownership proof for ACCESS/CORRECTION/DELETION requests."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The 90-day TTL, the missing privacy-specific limit on the status endpoint, and the single-admin free-text verify path are directly visible in source. The live leak/compromise was not observed."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "registration-test-bypass-no-production-guard",
+    "title": "Registration test bypass has no production guard: if RENOVA_REGISTRATION_TEST_TOKEN is set in production, closed registration is fully bypassed",
+    "description": "POST /auth/register is opened to anyone presenting header x-renova-registration-test equal to RENOVA_REGISTRATION_TEST_TOKEN (timing-safe compare, but that is the only control). There is no NODE_ENV/VERCEL_ENV === \"production\" refusal, no expiry, no per-use or per-IP limit, and the header name is public in the repo. If that env var is ever set in a production deployment (for example a copied env), closed registration is fully bypassed for any participant role (SOCIETY/DEVELOPER/PMC/PROFESSIONAL - ADMIN is correctly excluded by registrationIdentity). This directly violates the repo's own rule in AGENTS.md: \"Staging-only fixture code must be excluded from production bundles, refuse production/external database configuration.\" Whether the var is set in production is NOT verifiable from source (env values are not in the repo); if it is confirmed unset in production, residual risk drops to informational.",
+    "root_cause": "The bypass is gated only on secret equality, with no environment check, although the staging runner (tests/run-staging.mjs) already refuses production - the production code path does not.",
+    "intended_behavior": "The registration test bypass refuses outright in production (NODE_ENV/VERCEL_ENV === \"production\"); it is staging-only, expiring, and never persisted in production env.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 302,
+        "kind": "entrypoint",
+        "scope": "POST /auth/register handler",
+        "description": "Register gate opens registration if hasRegistrationTestAccess returns true, even when public registration is closed."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 113,
+        "kind": "propagation",
+        "scope": "hasRegistrationTestAccess",
+        "description": "Compares header x-renova-registration-test to RENOVA_REGISTRATION_TEST_TOKEN (timing-safe); no NODE_ENV/VERCEL_ENV refusal, no expiry, no per-use/IP limit."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 116,
+        "kind": "sink",
+        "scope": "hasRegistrationTestAccess",
+        "description": "The env var is the only control; grep finds it only here in the auth/registration path, and NODE_ENV checks elsewhere are only for cookie-secure/email-branding."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 113,
+        "description": "hasRegistrationTestAccess: timing-safe compare of the header to RENOVA_REGISTRATION_TEST_TOKEN, with no environment check. (function hasRegistrationTestAccess(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 302,
+        "description": "Register gate opens if the test header matches, even when public registration is closed. (const controlledTest = hasRegistrationTestAccess(request);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 116,
+        "description": "The env var is the only control; it appears only here in the auth/registration path. (const expected = process.env.RENOVA_REGISTRATION_TEST_TOKEN;)"
+      },
+      {
+        "file": "AGENTS.md",
+        "line": 41,
+        "description": "Repo rule violated: staging-only fixture code must refuse production/external database configuration."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "system_configuration",
+        "description": "RENOVA_REGISTRATION_TEST_TOKEN is set in a production deployment (not verifiable from source; env values are not in the repo)."
+      },
+      {
+        "kind": "authentication_level",
+        "description": "Unauthenticated: the header + token value are all that is needed."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Unauthenticated; present header x-renova-registration-test with the token value (if it is set/leaked in production).",
+      "payloads": [
+        "POST /auth/register with header x-renova-registration-test: <token>"
+      ],
+      "instructions": [
+        "Against a local instance with RENOVA_REGISTRATION_TEST_TOKEN set, POST /auth/register with the header.",
+        "Observe registration succeeds despite public registration being closed.",
+        "After the fix, repeat with NODE_ENV=production: the header is refused (503)."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the bypass has no production guard in code and the header name is public in the repo; whether the var is set in production is not verifiable from source. Confidence is high on the code defect; the production exposure is conditional and unconfirmed."
+    },
+    "remediation": {
+      "strategy": "Refuse the bypass outright in production; add expiry; strip the header path from production builds.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/auth.ts",
+          "fixed_code": "// In hasRegistrationTestAccess, return false when NODE_ENV === \"production\" or VERCEL_ENV === \"production\".\n// Add a startup warning if the var is set in production; rotate the token per staging run and never persist it in Vercel production env."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Exploitation requires the token to be set in production or leaked - env values are not in the repo, so neither is confirmed."
+      },
+      "impact": {
+        "score": "high",
+        "reason": "Closed registration is fully bypassed for any participant role (SOCIETY/DEVELOPER/PMC/PROFESSIONAL)."
+      },
+      "overall_severity": "medium"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The code defect - no production guard - is directly visible in source; the production exposure is conditional and unconfirmed. If the var is confirmed unset in production, residual risk drops to informational."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "replit-deployment-live-unknown",
+    "title": "A Replit autoscale deployment is configured (.replit) but it is unknown whether it is live and what it serves",
+    "description": "The repo root contains a .replit file declaring modules = ['nodejs-24'] and deploymentTarget = 'autoscale' with a post-merge hook that runs pnpm install. That means a Replit deployment of this repo may exist alongside the Vercel deployment. If it is live, it is a second public surface serving the same code with different configuration (different environment variables, different CORS origins, different Node patch version, and possibly a different database). Nothing in the repo says whether it is deployed, what URL it has, or what it serves. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still not resolvable from the repo.",
+    "claimed_root_cause": "An undocumented second deployment would be an unreviewed public surface with its own configuration, outside the Vercel-focused review in this audit.",
+    "trace": [
+      {
+        "file": ".replit",
+        "line": 1,
+        "kind": "entrypoint",
+        "scope": ".replit",
+        "description": "modules = ['nodejs-24']: a Replit runtime is declared."
+      },
+      {
+        "file": ".replit",
+        "line": 5,
+        "kind": "propagation",
+        "scope": ".replit",
+        "description": "deploymentTarget = 'autoscale': a Replit deployment is configured."
+      },
+      {
+        "file": "scripts/post-merge.sh",
+        "line": 1,
+        "kind": "sink",
+        "scope": "post-merge.sh",
+        "description": "A post-merge hook runs pnpm install, consistent with a live Replit deployment workflow."
+      }
+    ],
+    "evidence": [
+      {
+        "file": ".replit",
+        "line": 1,
+        "description": "Replit runtime declared. (modules = [\"nodejs-24\"])"
+      },
+      {
+        "file": ".replit",
+        "line": 5,
+        "description": "Autoscale deployment target. (deploymentTarget = \"autoscale\")"
+      },
+      {
+        "file": "scripts/post-merge.sh",
+        "line": 1,
+        "description": "Post-merge hook exists. (#!/bin/bash)"
+      }
+    ],
+    "blockers": [
+      "deployment: Whether the Replit deployment is live, its URL, and what it serves are owner-only facts not in the repo."
+    ],
+    "validation_plan": {
+      "deployment": "1. Aditi (or the operator) confirms whether the Replit deployment is live and, if so, its URL and what it serves.\n2. If it is live, add it to the audit scope (or shut it down if it is not needed) and align its environment variables with production."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "sandbox-products-approval-reference-disclosure",
+    "title": "GET /billing/products returns full product rows, including the internal approvalReference, to any SOCIETY user",
+    "description": "GET /billing/products lets any authenticated SOCIETY user list sandbox products. The handler calls .select() with no column list, so every column is returned, including approvalReference, which the schema marks notNull and which is an internal approval identifier (it is the sandbox analogue of a payment-approval reference). No secret is leaked (it is a reference, not a credential), but internal operational data is disclosed to every society user by default. Re-verified in Run 2 on main 45f62ab (K, H, L merged). The .select() is still unscoped and approvalReference is still a notNull column.",
+    "root_cause": "The handler uses an unscoped .select() instead of an explicit column list, so a column that was never meant for the client is returned.",
+    "intended_behavior": "List endpoints return only the fields the caller needs (code, name, amount, currency, active); internal references stay server-side.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 65,
+        "kind": "entrypoint",
+        "scope": "GET /billing/products handler",
+        "description": "GET /billing/products requires only requireAuth() + requireRole(\"SOCIETY\")."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 74,
+        "kind": "propagation",
+        "scope": "GET /billing/products handler",
+        "description": ".select() with no column list returns every column."
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 665,
+        "kind": "sink",
+        "scope": "sandboxProducts table",
+        "description": "approvalReference is a notNull varchar column, so it is populated for every product row and returned verbatim."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 65,
+        "description": "Route is SOCIETY-readable. (router.get(\"/billing/products\",)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 74,
+        "description": "Unscoped .select() returns all columns. (.select())"
+      },
+      {
+        "file": "lib/db/src/schema/index.ts",
+        "line": 665,
+        "description": "approvalReference is a notNull column. (approvalReference: varchar(\"approval_reference\", { length: 220 }).notNull(),)"
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authorization_role",
+        "description": "Any authenticated SOCIETY user (the lowest privileged role) can call it."
+      },
+      {
+        "kind": "data_state",
+        "description": "approvalReference is populated (notNull) for every product row."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Sign in as any society user and GET /api/billing/products; every product row includes its approvalReference.",
+      "payloads": [
+        "GET /api/billing/products (authenticated as SOCIETY)"
+      ],
+      "instructions": [
+        "Against a local instance with a seeded society user, sign in and GET /api/billing/products.",
+        "Expect each product object to contain approvalReference.",
+        "After the fix, repeat: expect the field to be absent."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the unscoped .select() and the notNull approvalReference column are both directly visible, so the disclosure follows from the code. Confidence is high on the mechanism; the live response was not observed."
+    },
+    "remediation": {
+      "strategy": "Return only the fields the client needs.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/sandbox-billing.ts",
+          "fixed_code": "const products = await database\n  .select({\n    code: sandboxProducts.code,\n    name: sandboxProducts.name,\n    amountMinor: sandboxProducts.amountMinor,\n    currency: sandboxProducts.currency,\n    active: sandboxProducts.active,\n  })\n  .from(sandboxProducts);"
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "high",
+        "reason": "Any society user can call the endpoint; the field is returned by default."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "Internal reference disclosure only; approvalReference is not a credential and cannot be used to authorise anything."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "Unscoped .select() plus the notNull internal column are directly visible in source."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "session-no-rotation-on-login",
+    "title": "No session rotation or cap on login: a stolen session survives the victim signing in again",
+    "description": "Login mints a fresh 32-byte session and leaves every prior session for that user valid for its full 14 days, with no idle timeout, no concurrent-session limit, and no \"log out everywhere\" endpoint. Password change/reset and email verification do bump credentialVersion and delete all sessions, so the gap is specifically session theft WITHOUT a password change: the victim re-logging in does not kill the attacker's session, and there is no way for the user to list or revoke sessions. There is NO logged-in change-password endpoint, so the only remedy is the forgot-password flow. The session cookie is httpOnly + SameSite=lax, so theft requires XSS, a shared device, or a log leak (no XSS was found).",
+    "root_cause": "createSession is append-only; revocation exists only on credential change, not on (re-)authentication.",
+    "intended_behavior": "On login, prior sessions for that user are revoked (or capped at N most recent with the oldest evicted); the user can list/revoke sessions and log out everywhere; a logged-in change-password endpoint exists.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 730,
+        "kind": "entrypoint",
+        "scope": "POST /auth/login handler",
+        "description": "Login calls createSession and never revokes prior sessions."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 72,
+        "kind": "propagation",
+        "scope": "createSession",
+        "description": "Only INSERTs a new session row; no deletion of prior sessions for the user."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 19,
+        "kind": "sink",
+        "scope": "SESSION_DAYS",
+        "description": "Prior sessions remain valid for the full 14 days (SESSION_DAYS = 14); readSession checks credentialVersion + expiry only."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 18,
+        "description": "Sessions live 14 days. (export const SESSION_DAYS = 14;)"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 72,
+        "description": "createSession only INSERTs a new session row; it never deletes prior sessions. (export async function createSession(...))"
+      },
+      {
+        "file": "artifacts/api-server/src/lib/session.ts",
+        "line": 92,
+        "description": "clearSession deletes only the presented token, not all sessions for the user."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 730,
+        "description": "Login calls createSession and never revokes prior sessions. (await createSession(database, row.user.id, response, row.user.credentialVersion);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 462,
+        "description": "The only remedy is a credential change: verify-email bumps credentialVersion and deletes all sessions. (credentialVersion: sql`${users.credentialVersion} + 1`)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 664,
+        "description": "Reset-password also bumps credentialVersion and deletes all sessions; there is no logged-in change-password endpoint."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Requires a stolen session token first (XSS, shared device, or log leak); the cookie is httpOnly, SameSite=lax."
+      },
+      {
+        "kind": "data_state",
+        "description": "The victim has prior sessions that remain valid for up to 14 days."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Possess a stolen session token (via XSS, shared device, or log leak); the victim re-logs in.",
+      "payloads": [
+        "Replay the stolen session cookie after the victim signs in again"
+      ],
+      "instructions": [
+        "Against a local instance, steal a session token, then have the victim log in again.",
+        "Observe the stolen token still authenticates (valid for its full 14 days).",
+        "After the fix, repeat: the victim's re-login revokes the stolen session."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: createSession only INSERTs and login never revokes prior sessions; the only remedy is a credential change (verify/reset bump credentialVersion). Confidence is high on the mechanism; the live persistence was not observed."
+    },
+    "remediation": {
+      "strategy": "Rotate on login (revoke prior sessions or cap at N most recent with oldest evicted) and add a 'log out everywhere' action plus a logged-in change-password endpoint.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/auth.ts",
+          "fixed_code": "// On login, delete prior auth_sessions rows for the user (or keep the N most recent and revoke the rest).\n// Add POST /auth/logout-everywhere that bumps credentialVersion / deletes auth_sessions rows.\n// Add a logged-in POST /auth/change-password endpoint."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "low",
+        "reason": "Requires prior session-token theft; the cookie is httpOnly, SameSite=lax."
+      },
+      "impact": {
+        "score": "medium",
+        "reason": "A stolen session is usable for up to 14 days despite the victim re-logging in, with no user-visible remedy except the forgot-password flow."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "createSession's append-only insert and login's lack of revocation are directly visible in source. The live persistence was not observed."
+    }
+  },
+  {
+    "verdict": "needs_validation",
+    "fingerprint": "trust-proxy-xff-rate-limit-spoofing",
+    "title": "trust proxy: 1 plus IP-keyed rate limits: whether X-Forwarded-For can be spoofed depends on the deployment, and it is unknown",
+    "description": "The app sets trust proxy to 1, so Express takes the client IP from X-Forwarded-For. IP-keyed controls depend on that value: auth rate limits hash ip|email (auth-rate-limit.ts:35-37), the login IP bucket is x10, and the enquiry fingerprint is SHA-256(ip|email). Whether a client-supplied X-Forwarded-For is honoured depends on whether Vercel overwrites the header or appends to it, which is a deployment fact not in the repo. If Vercel appends, an attacker can bypass IP limits by rotating spoofed IPs and can poison a victim IP's bucket (a login denial-of-service for a shared or NAT IP). Account-keyed limits still bind in that case, which bounds the damage. Re-verified in Run 2 on main 45f62ab (K, H, L merged). Still not resolvable from the repo: whether Vercel overwrites or appends X-Forwarded-For is deployment-side.",
+    "claimed_root_cause": "If the deployment appends client-supplied X-Forwarded-For values, request.ip is attacker-controlled and IP-keyed rate limits can be bypassed or weaponised against other users' IPs.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 15,
+        "kind": "entrypoint",
+        "scope": "createApp",
+        "description": "trust proxy is set to 1."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 153,
+        "kind": "propagation",
+        "scope": "rateLimitAuthRequest",
+        "description": "request.ip feeds the auth rate limiter."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 31,
+        "kind": "sink",
+        "scope": "rateLimitStandardRequest",
+        "description": "request.ip feeds the standard-tier limiter."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/renova-app.ts",
+        "line": 15,
+        "description": "trust proxy is set to 1. (app.set(\"trust proxy\", 1);)"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/auth.ts",
+        "line": 153,
+        "description": "request.ip feeds the per-IP auth bucket."
+      },
+      {
+        "file": "artifacts/api-server/src/lib/standard-rate-limit.ts",
+        "line": 31,
+        "description": "request.ip feeds the standard-tier per-IP bucket."
+      }
+    ],
+    "blockers": [
+      "deployment: Whether Vercel overwrites or appends X-Forwarded-For for the api-server project is not in the repo and cannot be probed from here (no live-endpoint probing in this run)."
+    ],
+    "validation_plan": {
+      "deployment": "1. Check the Vercel documentation and the api-server deployment logs for how req.ip is derived under a client-supplied X-Forwarded-For (send a test request with a spoofed header to a non-production deployment and observe the logged IP).\n2. If Vercel appends, set trust proxy to the value that matches the actual proxy count, or switch the rate-limit key to a server-derived value."
+    }
+  },
+  {
+    "verdict": "confirmed",
+    "fingerprint": "unbounded-list-endpoints-no-pagination",
+    "title": "Unbounded list endpoints (no limit/pagination): any authenticated user can enumerate the whole directory in one request",
+    "description": "Several list endpoints return EVERY matching row with no LIMIT, offset/cursor, or max - unlike admin enquiries/privacy (limit(250)) and email-jobs (limit(100)). GET /opportunities (DEVELOPER/PMC), GET /societies/me/opportunities, the interests lists, GET /feasibility/me, GET /admin/feasibility, and GET /billing/orders all lack a cap. Any authenticated DEVELOPER/PMC can enumerate the entire published-opportunity directory in one request today, and as the tables grow a single request returns an unbounded JSON payload (DB + bandwidth + client-parse cost), amplifying the standard tier's 100/min/IP budget (which bounds request rate, not response size). The data itself is intended to be discoverable by those roles, so the harm is payload growth/DoS as tables grow, not unauthorized access.",
+    "root_cause": "Missing pagination on the read paths; the pattern is inconsistent across routes.",
+    "intended_behavior": "Every list endpoint enforces a server-side cap (for example limit(100)) plus cursor/offset pagination, matching the existing 250-row admin pattern.",
+    "trace": [
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 70,
+        "kind": "entrypoint",
+        "scope": "GET /opportunities handler",
+        "description": "Main query has no .limit(); only .limit(1) subqueries. Returns every PUBLISHED opportunity."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 568,
+        "kind": "propagation",
+        "scope": "Interests lists",
+        "description": "Same no-limit pattern in the interests lists (:568-600, :670-710) and /societies/me/opportunities (:183-195)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 290,
+        "kind": "sink",
+        "scope": "GET /feasibility/me and GET /admin/feasibility",
+        "description": "Same no-limit pattern (:290-310, :662-685); GET /billing/orders (:208-225) likewise. No pagination parameters exist (discoveryQuery is only q/location)."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 70,
+        "description": "GET /opportunities: main query has no .limit(); only .limit(1) subqueries. (router.get(\"/opportunities\", ...))"
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 183,
+        "description": "GET /societies/me/opportunities: no .limit()."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 568,
+        "description": "Interests list: no .limit()."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 290,
+        "description": "GET /feasibility/me: no .limit()."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/feasibility.ts",
+        "line": 662,
+        "description": "GET /admin/feasibility: no .limit()."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/sandbox-billing.ts",
+        "line": 208,
+        "description": "GET /billing/orders: no .limit()."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/opportunities.ts",
+        "line": 41,
+        "description": "No pagination parameters exist: discoveryQuery is only q/location."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/enquiries.ts",
+        "line": 269,
+        "description": "Contrast: admin enquiries cap at limit(250)."
+      },
+      {
+        "file": "artifacts/api-server/src/routes/privacy.ts",
+        "line": 704,
+        "description": "Contrast: admin privacy requests cap at limit(250)."
+      }
+    ],
+    "conditions": [
+      {
+        "kind": "authentication_level",
+        "description": "Any authenticated DEVELOPER/PMC user can call these endpoints."
+      },
+      {
+        "kind": "data_state",
+        "description": "Tables grow over time; pre-launch tables are small, so the harm grows with data volume."
+      }
+    ],
+    "execution": {
+      "attacker_perspective": "Sign in as any DEVELOPER/PMC user; GET /opportunities.",
+      "payloads": [
+        "GET /api/opportunities (authenticated as DEVELOPER)"
+      ],
+      "instructions": [
+        "Against a local instance with many published opportunities, GET /opportunities as a DEVELOPER.",
+        "Observe the response contains every published opportunity with no limit or pagination.",
+        "After the fix, repeat: the response is capped at 100 with a cursor."
+      ],
+      "observed_result": "NOT executed against a running instance in this run (no OS-enforced sandbox). Established from source: the list queries have no .limit() and no pagination parameters, while the admin list endpoints do cap at 250. Confidence is high on the mechanism; the live payload size was not observed."
+    },
+    "remediation": {
+      "strategy": "Add a server-side cap (limit(100)) plus cursor/offset pagination to every list endpoint, matching the existing 250-row admin pattern.",
+      "code_changes": [
+        {
+          "file_name": "artifacts/api-server/src/routes/opportunities.ts",
+          "fixed_code": "// Add .limit(100) + cursor pagination to GET /opportunities, GET /societies/me/opportunities, and the interests lists."
+        },
+        {
+          "file_name": "artifacts/api-server/src/routes/feasibility.ts",
+          "fixed_code": "// Add .limit(100) + cursor pagination to GET /feasibility/me and GET /admin/feasibility."
+        },
+        {
+          "file_name": "artifacts/api-server/src/routes/sandbox-billing.ts",
+          "fixed_code": "// Add .limit(100) + cursor pagination to GET /billing/orders."
+        }
+      ]
+    },
+    "severity": {
+      "likelihood": {
+        "score": "high",
+        "reason": "Exploitable by any authenticated user right now."
+      },
+      "impact": {
+        "score": "low",
+        "reason": "The data is intended to be discoverable by those roles; harm is payload growth/DoS as tables grow, and the standard tier bounds request rate, not response size."
+      },
+      "overall_severity": "low"
+    },
+    "confidence": {
+      "score": "high",
+      "reason": "The absence of .limit() and pagination parameters on all six endpoints, contrasted with the 250-row admin caps, is directly visible in source. The live payload size was not observed."
+    }
+  }
+]
