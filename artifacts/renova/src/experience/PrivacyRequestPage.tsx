@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { ExperienceFooter, ExperienceHeader } from "./Header";
@@ -24,6 +24,78 @@ export function PrivacyRequestPage() {
     status: string;
     type: PrivacyRequestType;
   } | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verified, setVerified] = useState<{
+    reference: string;
+    status: string;
+  } | null>(null);
+
+  // Prompt J Run 3 — the verification email links here with the token in
+  // the URL fragment (/privacy?reference=...#verify=...), never in the
+  // query string. On landing, read the token from the fragment, POST it
+  // in the request body, then strip the fragment from the address bar so
+  // the token does not linger there. The status token the API returns is
+  // deliberately not stored or shown: the team emails the requester on
+  // every status change, so there is nothing to keep on this device.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get("reference");
+    const match = window.location.hash.match(/^#verify=(.+)$/);
+    if (!reference || !match) return;
+    const token = decodeURIComponent(match[1]);
+    let cancelled = false;
+    setVerifying(true);
+    fetch(
+      `/api/privacy/requests/${encodeURIComponent(reference)}/verify`,
+      {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token }),
+      },
+    )
+      .then(async (response) => {
+        const result = await response.json().catch(() => null);
+        if (!response.ok || typeof result?.reference !== "string")
+          throw new Error(
+            typeof result?.error === "string"
+              ? result.error
+              : "This verification link is invalid or expired.",
+          );
+        return result;
+      })
+      .then((result) => {
+        if (cancelled) return;
+        window.history.replaceState(
+          null,
+          "",
+          `/privacy?reference=${encodeURIComponent(reference)}`,
+        );
+        setVerified({
+          reference: String(result.reference),
+          status: String(result.status || "SUBMITTED"),
+        });
+      })
+      .catch((cause) => {
+        if (cancelled) return;
+        window.history.replaceState(
+          null,
+          "",
+          `/privacy?reference=${encodeURIComponent(reference)}`,
+        );
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "This verification link is invalid or expired.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setVerifying(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,6 +133,51 @@ export function PrivacyRequestPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (verified) {
+    return (
+      <div className="renova-experience">
+        <ExperienceHeader />
+        <main
+          id="main-content"
+          className="experience-container experience-contact-page"
+        >
+          <div className="experience-confirmation" role="status">
+            <CheckCircle2 size={32} />
+            <h3>Your privacy request is verified</h3>
+            <p>
+              Reference: <strong>{verified.reference}</strong>. Status:{" "}
+              <strong>{verified.status}</strong>. The NIRMAQ team will
+              review the request and email you on every update.
+            </p>
+            <p>
+              Erasure, where it applies, happens only after legal review —
+              nothing is deleted by filing this request.
+            </p>
+            <Link href="/privacy">Back to privacy information</Link>
+          </div>
+        </main>
+        <ExperienceFooter />
+      </div>
+    );
+  }
+
+  if (verifying) {
+    return (
+      <div className="renova-experience">
+        <ExperienceHeader />
+        <main
+          id="main-content"
+          className="experience-container experience-contact-page"
+        >
+          <span className="experience-eyebrow">PRIVACY REQUEST</span>
+          <h1>Verifying your request…</h1>
+          <p>Please wait while the verification link is checked.</p>
+        </main>
+        <ExperienceFooter />
+      </div>
+    );
   }
 
   if (submitted) {

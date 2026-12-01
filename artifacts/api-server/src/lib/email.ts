@@ -143,10 +143,15 @@ export function passwordResetEmail(
 }
 
 // NIRMAQ Phase B — privacy request emails. The verification link points at
-// the privacy page with the reference and token as query parameters; the
-// page calls the verification API (frontend handling is a Phase 2
-// follow-up). The token is also printed in the text so the request can be
-// verified without the link. Both messages are best-effort: sending never
+// the privacy page with the reference as a query parameter and the token in
+// the URL fragment (#verify=...), following the password-reset link's
+// #reset= pattern: a fragment is never sent to the server in a request
+// line, so the token never lands in access logs or a Referer header. The
+// page reads the token from the fragment and POSTs it in the request body
+// (PrivacyRequestPage.tsx) — the SPA never had a use for a query-string
+// token, so the old ?token= form only leaked it. The token is printed
+// nowhere else in the message; quoting the reference is enough to ask the
+// team about the request. Both messages are best-effort: sending never
 // blocks the request itself.
 export function privacyRequestVerificationEmail(
   brand: EmailBrand,
@@ -155,7 +160,7 @@ export function privacyRequestVerificationEmail(
 ): Omit<EmailMessage, "to"> {
   const name = escapeHtml(brand.productName);
   const safeReference = escapeHtml(reference);
-  const link = `${brand.appUrl}/privacy?reference=${encodeURIComponent(reference)}&token=${encodeURIComponent(token)}`;
+  const link = `${brand.appUrl}/privacy?reference=${encodeURIComponent(reference)}#verify=${encodeURIComponent(token)}`;
   return {
     subject: `Verify your ${brand.productName} privacy request ${reference}`,
     text: `We received a privacy request (${reference}) for this email address. Verify it by opening this link within 1 hour: ${link} — or quote reference ${reference} when you contact us. If you did not make this request, you can ignore this message.`,

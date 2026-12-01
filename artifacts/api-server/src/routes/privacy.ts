@@ -63,6 +63,7 @@ import {
   privacyRequestVerificationEmail,
 } from "../lib/email";
 import { logger } from "../lib/logger";
+import { writeAuditLog } from "../lib/audit";
 
 const router: IRouter = Router();
 
@@ -685,21 +686,14 @@ router.post(
             .map(subjectEventView),
         };
       });
-      if (verified.outcome === "NOT_FOUND")
+      // Prompt J Run 3 (privacy-reference oracle) — every failed
+      // verification answers identically (404, same message), whether the
+      // reference is unknown, already verified, expired, or the token is
+      // wrong. The outcomes were 404/409/400 before, which told anyone
+      // holding a reference whether it exists and whether it was verified.
+      // The failed-attempt accounting above still runs for a wrong token.
+      if (verified.outcome !== "VERIFIED")
         return response.status(404).json({ error: "Privacy request not found" });
-      if (verified.outcome === "ALREADY_VERIFIED")
-        return response
-          .status(409)
-          .json({ error: "This request has already been verified" });
-      if (verified.outcome === "EXPIRED")
-        return response.status(400).json({
-          error:
-            "This verification link is invalid or expired. Submit the request again to receive a new link.",
-        });
-      if (verified.outcome === "INVALID")
-        return response
-          .status(400)
-          .json({ error: "Verification code is incorrect or expired" });
       return response.json({
         reference: verified.request.reference,
         status: verified.request.status,
@@ -744,8 +738,14 @@ router.get(
         .from(privacyRequests)
         .where(eq(privacyRequests.reference, reference))
         .limit(1);
+      // Prompt J Run 3 (privacy-reference oracle) — an unknown reference
+      // answers exactly like a known reference with a bad token (401, same
+      // message), so the endpoint no longer tells a caller whether a
+      // reference exists.
       if (!row)
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(401)
+          .json({ error: "A valid status token is required" });
       const now = new Date();
       const effectiveExpiry = statusTokenEffectiveExpiry(row);
       if (
@@ -1493,16 +1493,35 @@ router.post(
         return response.status(409).json({
           error: `A retention policy already exists for ${input.dataCategory}`,
         });
-      const [created] = await database
-        .insert(privacyRetentionPolicies)
-        .values({
-          dataCategory: input.dataCategory,
-          retentionDays: input.retentionDays,
-          description: input.description ?? null,
-          legalBasis: input.legalBasis ?? null,
-          createdByUserId: request.auth!.userId,
-        })
-        .returning();
+      // Prompt J Run 3 (audit trail) — a retention-policy change and its
+      // audit row commit together, so a change (including one that sets
+      // AUDIT_LOG retentionDays to 0) is never unattributed. There is no
+      // delete/purge endpoint for audit_logs, so an AUDIT_LOG policy
+      // cannot purge audit rows by code today — but the policy change
+      // itself is now on the record either way.
+      const [created] = await database.transaction(async (tx) => {
+        const [policy] = await tx
+          .insert(privacyRetentionPolicies)
+          .values({
+            dataCategory: input.dataCategory,
+            retentionDays: input.retentionDays,
+            description: input.description ?? null,
+            legalBasis: input.legalBasis ?? null,
+            createdByUserId: request.auth!.userId,
+          })
+          .returning();
+        await writeAuditLog(tx, {
+          actorUserId: request.auth!.userId,
+          action: "RETENTION_POLICY_CREATE",
+          entityType: "RETENTION_POLICY",
+          entityId: policy.id,
+          metadata: {
+            dataCategory: input.dataCategory,
+            retentionDays: input.retentionDays,
+          },
+        });
+        return [policy];
+      });
       return response.status(201).json({ policy: created });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -1537,11 +1556,29 @@ router.patch(
         patch.description = input.description;
       if (input.legalBasis !== undefined) patch.legalBasis = input.legalBasis;
       if (input.isActive !== undefined) patch.isActive = input.isActive;
-      const [updated] = await database
-        .update(privacyRetentionPolicies)
-        .set(patch)
-        .where(eq(privacyRetentionPolicies.id, policyId))
-        .returning();
+      // Prompt J Run 3 (audit trail) — the patch and its audit row commit
+      // together (same note as the create handler: an AUDIT_LOG policy
+      // change is itself audited, and no purge endpoint exists).
+      const [updated] = await database.transaction(async (tx) => {
+        const [policy] = await tx
+          .update(privacyRetentionPolicies)
+          .set(patch)
+          .where(eq(privacyRetentionPolicies.id, policyId))
+          .returning();
+        if (!policy) return [undefined];
+        await writeAuditLog(tx, {
+          actorUserId: request.auth!.userId,
+          action: "RETENTION_POLICY_UPDATE",
+          entityType: "RETENTION_POLICY",
+          entityId: policy.id,
+          metadata: {
+            dataCategory: policy.dataCategory,
+            retentionDays: policy.retentionDays,
+            isActive: policy.isActive,
+          },
+        });
+        return [policy];
+      });
       if (!updated)
         return response.status(404).json({ error: "Retention policy not found" });
       return response.json({ policy: updated });

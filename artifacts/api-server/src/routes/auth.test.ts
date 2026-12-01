@@ -122,6 +122,128 @@ test("a forced server error returns a generic message, never a stack trace", asy
   assert.equal("stack" in body, false);
 });
 
+// Prompt J Run 3 (B2) — the registration test bypass must refuse real
+// production even with the correct token. The child runs the app with the
+// given env and POSTs /api/auth/register with the test header; it prints
+// one JSON line { status, body }. The two legs of
+// isRealProductionEnvironment are pinned separately: VERCEL_ENV, and
+// NODE_ENV + a live database pool (the dead-host DATABASE_URL creates a
+// pool at import but is never connected, because the guard fires first).
+async function registerInChildProcess(
+  extraEnv: Record<string, string>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { execFile } = await import("node:child_process");
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const apiServerDirectory = new URL("../..", import.meta.url).pathname;
+  const childCode = `
+    import { createServer } from "node:http";
+    import app from ${JSON.stringify(`${apiServerDirectory}src/renova-app.ts`)};
+    const server = createServer(app);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const response = await fetch(
+      "http://127.0.0.1:" + address.port + "/api/auth/register",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-renova-registration-test": "TEST-ONLY-local-registration",
+        },
+        body: JSON.stringify({
+          email: "b2-guard@example.invalid",
+          password: "test-password-valid",
+          displayName: "TEST ONLY b2 guard",
+          participantType: "SOCIETY",
+          organizationName: "TEST ONLY b2 guard",
+          ageAttestation: true,
+        }),
+      },
+    );
+    console.log(JSON.stringify({ status: response.status, body: await response.json() }));
+    server.close();
+  `;
+  const folder = await mkdtemp(join(tmpdir(), "renova-b2-guard-"));
+  const childFile = join(folder, "server.mjs");
+  await writeFile(childFile, childCode);
+  let output: string;
+  try {
+    output = await new Promise<string>((resolve, reject) => {
+      execFile(
+        process.execPath,
+        ["--import", "tsx", childFile],
+        {
+          cwd: apiServerDirectory,
+          env: { ...process.env, ...extraEnv },
+          timeout: 30_000,
+        },
+        (error, stdout, stderr) => {
+          if (error) reject(new Error(`b2-guard server failed: ${stderr}`));
+          else resolve(stdout.trim());
+        },
+      );
+    });
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+  // The child also prints pino log lines to stdout, so take the one line
+  // that is the JSON result (it starts with {"status":).
+  const resultLine = output
+    .split("\n")
+    .find((line) => line.startsWith('{"status":'));
+  assert.ok(resultLine, "b2-guard server must print a JSON result line");
+  return JSON.parse(resultLine) as {
+    status: number;
+    body: Record<string, unknown>;
+  };
+}
+
+test("B2: registration test bypass is refused on Vercel production even with the correct token", async () => {
+  const { status, body } = await registerInChildProcess({
+    NODE_ENV: "test",
+    VERCEL_ENV: "production",
+    DATABASE_URL: "",
+    RENOVA_REGISTRATION_TEST_TOKEN: "TEST-ONLY-local-registration",
+  });
+  assert.equal(status, 503);
+  assert.deepEqual(body, { error: "Registration is not open yet" });
+});
+
+test("B2: production predicate — NODE_ENV alone does not refuse, a live pool does", async () => {
+  // Pinned directly, not over HTTP: a live HTTP check against a dead-host
+  // DATABASE_URL never reaches the register route — the pre-route standard
+  // rate limiter fails loudly first (lib/standard-rate-limit.ts). The
+  // VERCEL_ENV leg above is the end-to-end pin; this is the truth table
+  // for the other leg.
+  const { isRealProductionEnvironment } = await import("./auth");
+  // Deployed production (Vercel) refuses with or without a pool.
+  assert.equal(
+    isRealProductionEnvironment({ VERCEL_ENV: "production" }, false),
+    true,
+  );
+  assert.equal(
+    isRealProductionEnvironment({ VERCEL_ENV: "production" }, true),
+    true,
+  );
+  // NODE_ENV=production + a live pool refuses (real self-hosted production).
+  assert.equal(
+    isRealProductionEnvironment({ NODE_ENV: "production" }, true),
+    true,
+  );
+  // NODE_ENV=production against the isolated in-memory test database
+  // (pool is null there) does NOT refuse — that is the integration suites'
+  // deliberate setup (NODE_ENV=production tests production-labelled secure
+  // cookies against PGlite). Without a pool the API cannot write anyway.
+  assert.equal(
+    isRealProductionEnvironment({ NODE_ENV: "production" }, false),
+    false,
+  );
+  // Anything else does not refuse.
+  assert.equal(isRealProductionEnvironment({ NODE_ENV: "test" }, true), false);
+  assert.equal(isRealProductionEnvironment({}, false), false);
+});
+
 test("an oversized request body is rejected generically, not with a stack trace", async () => {
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

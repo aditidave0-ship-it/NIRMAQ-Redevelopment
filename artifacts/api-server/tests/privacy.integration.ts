@@ -171,7 +171,12 @@ function privacyVerificationToken(email: string): {
   checks++;
   const url = new URL(link);
   const reference = url.searchParams.get("reference");
-  const token = url.searchParams.get("token");
+  // Prompt J Run 3 — the token moved from the ?token= query to the
+  // #verify= fragment, so it never lands in a request line or access log.
+  // new URL() keeps the fragment in .hash, not in searchParams.
+  const token = url.hash.startsWith("#verify=")
+    ? decodeURIComponent(url.hash.slice("#verify=".length))
+    : null;
   assert.ok(reference && token);
   checks++;
   return { reference, token };
@@ -302,14 +307,16 @@ try {
   const { reference, token } = privacyVerificationToken(requesterEmail);
   assert.equal(reference, submitted.reference);
   checks++;
-  // Wrong token: 400, and the failed attempt is recorded.
+  // Wrong token: neutral 404 (Prompt J Run 3 — the verify endpoint no
+  // longer distinguishes unknown / already-verified / expired / wrong
+  // token), and the failed attempt is still recorded.
   assert.equal(
     (
       await request(`/privacy/requests/${reference}/verify`, "POST", "", {
         token: "0".repeat(64),
       })
     ).status,
-    400,
+    404,
   );
   checks++;
   const [afterFailure] = await db
@@ -331,14 +338,16 @@ try {
   checks++;
   assert.ok(verified.history.some((event: any) => event.action === "VERIFIED"));
   checks++;
-  // A second verification is rejected.
+  // A second verification is answered with the same neutral 404 as a
+  // wrong token (Prompt J Run 3) — it must not reveal the request was
+  // already verified.
   assert.equal(
     (
       await request(`/privacy/requests/${reference}/verify`, "POST", "", {
         token,
       })
     ).status,
-    409,
+    404,
   );
   checks++;
   const status = await request(
