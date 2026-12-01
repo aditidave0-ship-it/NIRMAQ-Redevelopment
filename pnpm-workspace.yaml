@@ -159,8 +159,10 @@ overrides:
   # fixes CVE-2026-111181 (GHSA-27r3-jxmh-p828, CVSS 7.5) — one crafted
   # gzip request could crash the API process on 2.3.0. Express stays ^5.2.1.
   body-parser: "2.4.0"
-  # qs 6.16.1 covers GHSA-x5fp, GHSA-4mjr and GHSA-6pq8 (patched >=6.16.1).
-  qs: "6.16.1"
+  # qs 6.16.2 covers CVE-2026-110910 (GHSA-w4cr-vjpx-p82q; fixed in 6.16.2 /
+  # 6.17.0) plus GHSA-x5fp, GHSA-4mjr and GHSA-6pq8 (patched >=6.16.1).
+  # No in-app call site: Express/body-parser use qs to parse, not stringify.
+  qs: "6.16.2"
   # proxy-addr 2.0.8 fixes CVE-2026-90711 (GHSA-jqcg-44mw-7w3h, critical).
   proxy-addr: "2.0.8"
   # undici 6.29.1 fixes five advisories (three high, two moderate) via @vercel/blob.

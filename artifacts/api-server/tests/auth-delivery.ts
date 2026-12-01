@@ -157,22 +157,47 @@ export async function testAuthDelivery(origin: string): Promise<number> {
         400,
       );
       checks++;
+      // Prompt J Run 3 (register enumeration) — a duplicate registration
+      // must be indistinguishable from a new one: the same neutral 202,
+      // no second account, no second verification email. Returning 409
+      // here used to let anyone validate email lists.
+      const duplicate = await request(
+        "/auth/register",
+        {
+          email,
+          password: "test-password-valid",
+          displayName: "TEST ONLY duplicate",
+          participantType: role,
+          organizationName: "TEST ONLY duplicate",
+          ageAttestation: true,
+        },
+        true,
+      );
+      assert.equal(duplicate.status, 202);
+      checks++;
+      assert.deepEqual(await duplicate.json(), {
+        message: "Enter the six-digit code sent to your email",
+        email,
+        verificationRequired: true,
+      });
+      checks++;
       assert.equal(
         (
-          await request(
-            "/auth/register",
-            {
-              email,
-              password: "test-password-valid",
-              displayName: "TEST ONLY duplicate",
-              participantType: role,
-              organizationName: "TEST ONLY duplicate",
-              ageAttestation: true,
-            },
-            true,
-          )
-        ).status,
-        409,
+          await db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.email, email))
+        ).length,
+        1,
+      );
+      checks++;
+      assert.equal(
+        sent.filter(
+          (row) =>
+            row.to.includes(email) &&
+            /verification code is \d{6}/.test(row.text),
+        ).length,
+        1,
       );
       checks++;
       const login = await request("/auth/login", {

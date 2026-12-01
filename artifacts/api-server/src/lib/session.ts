@@ -26,20 +26,106 @@ export type AuthContext = {
   organizationId: string | null;
 };
 
-// Pinned scrypt parameters (Prompt H, Task 7.2). These are exactly Node's
-// defaults (N=16384, r=8, p=1), written out so the hash does not silently
-// change if a future Node version changes its defaults — and so the
-// parameters are visible to an auditor. Existing hashes still verify:
-// the parameters (and therefore the derived keys) are unchanged, so no
-// password reset or re-hash is needed. The same values are pinned in
-// lib/db/scripts/provision-first-admin.mjs (ADMIN_PASSWORD_SCRYPT).
+// Prompt J Run 3 follow-up — scrypt cost raised to the OWASP minimum.
+// The pinned parameters were exactly Node's defaults (N=16384, r=8, p=1),
+// 8x cheaper than OWASP's headline minimum (N=2^17, r=8, p=1). New
+// hashes use N=131072. N=2^17/r=8 needs ~128 MiB of derived-key memory
+// and Node/OpenSSL refuses maxmem at exactly 128 MiB ("memory limit
+// exceeded"), so maxmem allows 2x headroom (see scryptMaxmem). The
+// same values are pinned in lib/db/scripts/provision-first-admin.mjs
+// (ADMIN_PASSWORD_SCRYPT). Do NOT switch to Argon2id/bcrypt, and do NOT
+// change the password floor (8) — both stay Aditi's decision.
 export const PASSWORD_SCRYPT = Object.freeze({
+  N: 131072,
+  r: 8,
+  p: 1,
+  maxmem: 256 * 1024 * 1024,
+  keyLength: 64,
+});
+
+// Legacy parameters (pre-Run-3, N=2^14). Hashes made at this cost still
+// verify; a successful login re-hashes them at the current cost (see
+// passwordHashNeedsRehash), so no user is locked out by the raise.
+export const LEGACY_PASSWORD_SCRYPT = Object.freeze({
   N: 16384,
   r: 8,
   p: 1,
   maxmem: 64 * 1024 * 1024,
   keyLength: 64,
 });
+
+// Versioned stored format: `v1$N$r$p$salt$derived` (hex salt + derived
+// key, `$`-separated so the parameters travel with the hash). A future
+// cost raise needs no flag day: verify reads the recorded parameters and
+// login re-hashes anything below the current cost. The pre-Run-3 format
+// was `salt:derived` with no parameters; it still verifies via
+// LEGACY_PASSWORD_SCRYPT.
+export const PASSWORD_HASH_VERSION = "v1";
+
+// OpenSSL refuses maxmem at exactly the derived-key memory
+// (128 * N * r bytes), so allow 2x headroom. N=2^17/r=8 -> 256 MiB;
+// N=2^14/r=8 -> 64 MiB (the legacy value).
+function scryptMaxmem(N: number, r: number): number {
+  return 128 * N * r * 2;
+}
+
+type ScryptParams = {
+  N: number;
+  r: number;
+  p: number;
+  maxmem: number;
+  keyLength: number;
+};
+
+function parsePasswordHash(encoded: string): {
+  params: ScryptParams;
+  salt: string;
+  stored: string;
+} | null {
+  const versioned = encoded.split("$");
+  if (versioned.length === 6 && versioned[0] === PASSWORD_HASH_VERSION) {
+    const [, n, r, p, salt, stored] = versioned;
+    const N = Number(n);
+    const rValue = Number(r);
+    const pValue = Number(p);
+    // Hashes only ever come from this database (written by hashPassword
+    // or the first-admin script), but a corrupted or tampered row must
+    // fail closed, never attempt an unbounded derivation.
+    const validIntegers =
+      Number.isInteger(N) &&
+      Number.isInteger(rValue) &&
+      Number.isInteger(pValue);
+    const validRange =
+      validIntegers &&
+      N >= 2 ** 10 &&
+      N <= 2 ** 18 &&
+      (N & (N - 1)) === 0 && // N must be a power of two
+      rValue >= 1 &&
+      rValue <= 8 &&
+      pValue >= 1 &&
+      pValue <= 8;
+    if (!validRange || !salt || !stored) return null;
+    return {
+      params: {
+        N,
+        r: rValue,
+        p: pValue,
+        maxmem: scryptMaxmem(N, rValue),
+        keyLength: 64,
+      },
+      salt,
+      stored,
+    };
+  }
+  const legacy = encoded.split(":");
+  if (legacy.length === 2 && legacy[0] && legacy[1])
+    return {
+      params: { ...LEGACY_PASSWORD_SCRYPT },
+      salt: legacy[0],
+      stored: legacy[1],
+    };
+  return null;
+}
 
 export function hashPassword(password: string): string {
   const salt = randomBytes(16).toString("hex");
@@ -49,20 +135,39 @@ export function hashPassword(password: string): string {
     p: PASSWORD_SCRYPT.p,
     maxmem: PASSWORD_SCRYPT.maxmem,
   }).toString("hex");
-  return `${salt}:${derived}`;
+  return `${PASSWORD_HASH_VERSION}$${PASSWORD_SCRYPT.N}$${PASSWORD_SCRYPT.r}$${PASSWORD_SCRYPT.p}$${salt}$${derived}`;
 }
 
 export function verifyPassword(password: string, encoded: string): boolean {
-  const [salt, stored] = encoded.split(":");
-  if (!salt || !stored) return false;
-  const actual = scryptSync(password, salt, PASSWORD_SCRYPT.keyLength, {
-    N: PASSWORD_SCRYPT.N,
-    r: PASSWORD_SCRYPT.r,
-    p: PASSWORD_SCRYPT.p,
-    maxmem: PASSWORD_SCRYPT.maxmem,
-  });
-  const expected = Buffer.from(stored, "hex");
+  const parsed = parsePasswordHash(encoded);
+  if (!parsed) return false;
+  let actual: Buffer;
+  try {
+    actual = scryptSync(password, parsed.salt, parsed.params.keyLength, {
+      N: parsed.params.N,
+      r: parsed.params.r,
+      p: parsed.params.p,
+      maxmem: parsed.params.maxmem,
+    });
+  } catch {
+    return false;
+  }
+  const expected = Buffer.from(parsed.stored, "hex");
   return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+// True when a stored hash was made below the current cost (legacy
+// `salt:derived` format, or versioned parameters below N=2^17/r=8/p=1).
+// Call only after verifyPassword succeeded; a successful login then
+// re-hashes the password at the current cost.
+export function passwordHashNeedsRehash(encoded: string): boolean {
+  const parsed = parsePasswordHash(encoded);
+  if (!parsed) return true;
+  return (
+    parsed.params.N !== PASSWORD_SCRYPT.N ||
+    parsed.params.r !== PASSWORD_SCRYPT.r ||
+    parsed.params.p !== PASSWORD_SCRYPT.p
+  );
 }
 
 function hashToken(token: string): string {

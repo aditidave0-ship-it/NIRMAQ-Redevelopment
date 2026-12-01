@@ -10,10 +10,12 @@ import {
   createSession,
   hashPassword,
   listUserSessions,
+  passwordHashNeedsRehash,
   readSession,
   revokeUserSessions,
   verifyPassword,
 } from "../lib/session";
+import { writeAuditLog, writeAuditLogBestEffort } from "../lib/audit";
 import {
   EMAIL_OTP_MAX_ATTEMPTS,
   emailOtpForLiveToken,
@@ -49,7 +51,7 @@ import {
   verifyAuthChallengeToken,
 } from "../lib/auth-challenge";
 import { logger } from "../lib/logger";
-import { requireDb } from "@workspace/db";
+import { pool, requireDb } from "@workspace/db";
 import {
   authSessions,
   authTokens,
@@ -131,15 +133,127 @@ function publicUser(
   };
 }
 
+// Prompt J Run 3 (B2) — whether this process is genuinely production.
+// VERCEL_ENV=production is the deployed-production signal (the api-server
+// runs on Vercel). NODE_ENV=production alone is NOT enough: the isolated
+// integration suites deliberately run with NODE_ENV=production (to test
+// production-labelled secure cookies) against an in-memory PGlite DB, where
+// the @workspace/db stub exports pool = null. A real production deployment
+// always has a live pool (DATABASE_URL set), so NODE_ENV=production + a
+// live pool refuses too. And without a pool the API cannot write anything
+// anyway — requireDb() throws before registration can proceed — so the
+// bypass is useless there. Guarding on NODE_ENV alone (the first Run 3
+// attempt) broke the project's own integration suites; this predicate is
+// the correction. The VERCEL_ENV leg is pinned by an end-to-end
+// child-process test in routes/auth.test.ts; the NODE_ENV+pool leg is
+// pinned by direct unit tests there, because a live HTTP check against a
+// dead-host DATABASE_URL never reaches the route — the pre-route standard
+// rate limiter fails loudly first (lib/standard-rate-limit.ts).
+// The env/pool parameters exist only so tests can pin the truth table;
+// production callers use the defaults.
+export function isRealProductionEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+  hasLivePool: boolean = pool !== null,
+): boolean {
+  if (env.VERCEL_ENV === "production") return true;
+  return env.NODE_ENV === "production" && hasLivePool;
+}
+
+// Prompt J Run 3 (B2) — true when the registration test token is set in a
+// production environment. Used for the startup warning in renova-app.ts:
+// the code guard below refuses production, but the token is confirmed
+// present in Production, so the guard alone is not enough — the token
+// must also be unset or rotated in Vercel (Aditi's step).
+export function registrationTestTokenSetInProduction(): boolean {
+  return (
+    isRealProductionEnvironment() &&
+    Boolean(process.env.RENOVA_REGISTRATION_TEST_TOKEN)
+  );
+}
+
 function hasRegistrationTestAccess(request: {
   get(name: string): string | undefined;
 }): boolean {
+  // Prompt J Run 3 (B2) — the test bypass is staging-only and refuses
+  // outright in real production, even when the token is set. The header
+  // name is public in the repo and the token is confirmed present in
+  // Production, so secret-equality alone was never a sufficient control.
+  // This also honours the repo rule that staging-only fixture code must
+  // refuse production configuration (AGENTS.md). NODE_ENV=production
+  // against the isolated in-memory test database is NOT production for
+  // this purpose — see isRealProductionEnvironment above.
+  if (isRealProductionEnvironment()) return false;
   const expected = process.env.RENOVA_REGISTRATION_TEST_TOKEN;
   const provided = request.get("x-renova-registration-test");
   if (!expected || !provided) return false;
   const left = Buffer.from(expected);
   const right = Buffer.from(provided);
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+// Prompt J Run 3 (login CSRF) — a cross-site form POST can log the victim
+// in as the attacker: SameSite=Lax blocks a cross-site request from
+// SENDING the session cookie, but not from SETTING one. A plain HTML form
+// always sends an Origin header in a modern browser, so when Origin (or,
+// failing that, Referer) is present it must name an origin the team
+// configured — the CORS allow-list, or the app URL. Requests with neither
+// header (curl, server-to-server, the staging runner, undici fetch) are
+// unaffected, and normal browser login keeps working.
+function requestOrigin(request: {
+  get(name: string): string | undefined;
+}): string | null {
+  const origin = request.get("origin");
+  if (origin !== undefined) return origin; // "null" (serialised origin) never matches
+  const referer = request.get("referer");
+  if (referer === undefined) return null;
+  try {
+    return new URL(referer).origin;
+  } catch {
+    return referer; // unparseable: never allow-listed, so refused below
+  }
+}
+
+function isAllowedRequestOrigin(origin: string): boolean {
+  const allowed = new Set<string>();
+  for (const item of (process.env.CORS_ORIGINS ?? "").split(",")) {
+    const value = item.trim().replace(/\/$/, "");
+    if (value) allowed.add(value);
+  }
+  const appUrl = process.env.RENOVA_APP_URL?.trim().replace(/\/$/, "");
+  if (appUrl) {
+    allowed.add(appUrl);
+    try {
+      allowed.add(new URL(appUrl).origin);
+    } catch {
+      // An unparseable app URL adds nothing; the raw value above still applies.
+    }
+  }
+  return allowed.has(origin);
+}
+
+// Returns true when the request was refused (response already sent).
+function rejectCrossSiteRequest(
+  request: { get(name: string): string | undefined },
+  response: { status(code: number): { json(body: unknown): unknown } },
+): boolean {
+  const origin = requestOrigin(request);
+  if (origin === null || isAllowedRequestOrigin(origin)) return false;
+  response.status(403).json({ error: "Request origin is not allowed" });
+  return true;
+}
+
+// Prompt J Run 3 (register enumeration) — the neutral registration
+// response, identical for a new email and an already-registered one.
+// Returning 409 for an existing email vs 202 for a new one let anyone
+// validate email lists. The caller supplied the email, so echoing it
+// leaks nothing; no account is created and no email is sent for an
+// existing address.
+function neutralRegistrationResponse(email: string) {
+  return {
+    message: "Enter the six-digit code sent to your email",
+    email,
+    verificationRequired: true,
+  };
 }
 
 function isPublicRegistrationOpen(): boolean {
@@ -449,6 +563,7 @@ router.post("/auth/register", async (request, response, next) => {
       return response
         .status(503)
         .json({ error: "Registration is not open yet" });
+    if (rejectCrossSiteRequest(request, response)) return;
     ensureEmailDeliveryConfigured();
     const brand = getEmailBrand();
     const userId = randomUUID();
@@ -463,9 +578,9 @@ router.post("/auth/register", async (request, response, next) => {
       .where(eq(users.email, input.email))
       .limit(1);
     if (existing.length)
-      return response
-        .status(409)
-        .json({ error: "An account with this email already exists" });
+      // No account is created and no email is sent: the caller gets the
+      // same 202 as a new registration, so existence is not revealed.
+      return response.status(202).json(neutralRegistrationResponse(input.email));
     const result = await database.transaction(async (tx) => {
       const [user] = await tx
         .insert(users)
@@ -519,12 +634,21 @@ router.post("/auth/register", async (request, response, next) => {
         attestationVersion: "v1",
         source: "REGISTRATION",
       });
+      // Prompt J Run 3 (audit trail) — the registration and its audit row
+      // commit together, so a created account is never unattributed.
+      await writeAuditLog(tx, {
+        actorUserId: user.id,
+        action: "AUTH_REGISTER",
+        entityType: "USER",
+        entityId: user.id,
+        metadata: { role: identity.role },
+      });
       return { user, organizationId: organization.id };
     });
     if (!result)
-      return response
-        .status(409)
-        .json({ error: "An account with this email already exists" });
+      // Lost a race with a concurrent registration of the same email:
+      // same neutral 202 as an existing email, never a 409.
+      return response.status(202).json(neutralRegistrationResponse(input.email));
     await getEmailProvider(brand).send({
       to: result.user.email,
       ...verificationEmail(brand, verification.otp),
@@ -835,6 +959,14 @@ router.post("/auth/reset-password", async (request, response, next) => {
           updatedAt: changedAt,
         })
         .where(eq(users.id, record.userId));
+      // Prompt J Run 3 (audit trail) — the password change and its audit
+      // row commit together, so a reset is never unattributed.
+      await writeAuditLog(tx, {
+        actorUserId: record.userId,
+        action: "AUTH_PASSWORD_RESET",
+        entityType: "USER",
+        entityId: record.userId,
+      });
       await tx
         .delete(authSessions)
         .where(eq(authSessions.userId, record.userId));
@@ -870,6 +1002,9 @@ router.post("/auth/reset-password", async (request, response, next) => {
 
 router.post("/auth/login", async (request, response, next) => {
   try {
+    // Prompt J Run 3 (login CSRF): refuse a cross-site login before any
+    // credential is checked or any rate-limit bucket is charged.
+    if (rejectCrossSiteRequest(request, response)) return;
     const input = loginSchema.parse(request.body);
     const database = requireDb();
     // B1: only the per-IP bucket runs up front. The per-account bucket is
@@ -903,8 +1038,18 @@ router.post("/auth/login", async (request, response, next) => {
       // consumes nothing — there is no credential to fail against, and
       // charging it would let an attacker fill buckets for addresses
       // that do not exist yet.
-      if (row)
+      if (row) {
         await recordFailedAuthAttempt(database, request, input.email, "LOGIN");
+        // Prompt J Run 3 (audit trail) — a failed login against a real
+        // account is attributable; unknown emails write nothing, so a
+        // stranger cannot mint audit rows for addresses that do not exist.
+        await writeAuditLogBestEffort(database, {
+          actorUserId: row.user.id,
+          action: "AUTH_LOGIN_FAILED",
+          entityType: "USER",
+          entityId: row.user.id,
+        });
+      }
       return response
         .status(401)
         .json({ error: "Email or password is incorrect" });
@@ -913,6 +1058,27 @@ router.post("/auth/login", async (request, response, next) => {
     // and it clears the count, so an attacker's accumulated failures do
     // not linger after the owner signs in.
     await clearAuthFailuresBestEffort(database, "LOGIN", input.email);
+    // Prompt J Run 3 (scrypt) — a hash made at the old N=2^14 cost is
+    // re-hashed at the current N=2^17 cost on this successful login, so
+    // the raise locks nobody out and old hashes age out on their own.
+    // Best-effort: a failed re-hash must never fail the sign-in (the old
+    // hash still verifies, and the next login retries).
+    if (passwordHashNeedsRehash(row.user.passwordHash)) {
+      try {
+        await database
+          .update(users)
+          .set({
+            passwordHash: hashPassword(input.password),
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, row.user.id));
+      } catch (error) {
+        logger.warn(
+          { operation: "rehash-password", userId: row.user.id, error },
+          "Could not re-hash a legacy password hash after login; the old hash still verifies",
+        );
+      }
+    }
     await createSession(
       database,
       row.user.id,
@@ -922,6 +1088,15 @@ router.post("/auth/login", async (request, response, next) => {
       // stolen session stops working the moment the owner signs in again.
       { revokePriorSessions: true },
     );
+    // Prompt J Run 3 (audit trail) — a successful login is attributable.
+    // Best-effort: the session is already set, so a failed audit write
+    // must not turn a good sign-in into an error.
+    await writeAuditLogBestEffort(database, {
+      actorUserId: row.user.id,
+      action: "AUTH_LOGIN_SUCCESS",
+      entityType: "USER",
+      entityId: row.user.id,
+    });
     return response.json({ user: publicUser(row.user, row.organizationId) });
   } catch (error) {
     return next(error);
@@ -992,6 +1167,14 @@ router.post("/auth/change-password", async (request, response, next) => {
           updatedAt: changedAt,
         })
         .where(eq(users.id, auth.userId));
+      // Prompt J Run 3 (audit trail) — the password change and its audit
+      // row commit together, so a change is never unattributed.
+      await writeAuditLog(tx, {
+        actorUserId: auth.userId,
+        action: "AUTH_PASSWORD_CHANGE",
+        entityType: "USER",
+        entityId: auth.userId,
+      });
       await tx
         .delete(authSessions)
         .where(eq(authSessions.userId, auth.userId));

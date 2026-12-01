@@ -9,6 +9,7 @@ import {
   societies,
 } from "@workspace/db";
 import { getDb, requireAuth, requireRole } from "../lib/session";
+import { writeAuditLog } from "../lib/audit";
 import {
   developerMarketplaceProfile,
   pmcMarketplaceProfile,
@@ -467,6 +468,17 @@ router.put(
               },
             });
         }
+        // Prompt J Run 3 (audit trail) — the profile update and its audit
+        // row commit together, so a change to the public profile (website,
+        // logo, public contact details, marketplace visibility) is never
+        // unattributed.
+        await writeAuditLog(tx, {
+          actorUserId: request.auth!.userId,
+          action: "PROFILE_UPDATE",
+          entityType: "ORGANIZATION",
+          entityId: organizationId,
+          metadata: { role },
+        });
       });
       const profile = await readOwnerProfile(organizationId, role);
       return response.json({
