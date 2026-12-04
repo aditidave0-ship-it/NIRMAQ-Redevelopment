@@ -14,8 +14,6 @@ import {
   DOCUMENT_ITEMS,
   EMPTY_DOCUMENTS_CONTACT,
   EMPTY_DOCUMENT_ANSWERS,
-  EMPTY_TEAM_STATUSES,
-  TEAM_STATUS_LABELS,
   buildDocumentsEnquiryDetails,
   bifurcationTotal,
   carpetRowsGiven,
@@ -23,7 +21,6 @@ import {
   documentsReadiness,
   isItemGiven,
   isMapsLink,
-  teamReadiness,
   validateDocumentsSend,
 } from "./feasibility-documents";
 import type {
@@ -31,8 +28,6 @@ import type {
   DocumentId,
   DocumentItem,
   DocumentsContact,
-  TeamItemStatus,
-  TeamStatuses,
 } from "./feasibility-documents";
 
 /**
@@ -40,10 +35,10 @@ import type {
  *
  * Aditi's eight items, 25 Nov 2026: the documents and details NIRMAQ
  * needs from a housing society before feasibility preparation can start.
- * Two views of the same checklist — the society gives (upload a file
+ * Society view only — the committee gives each item (upload a file
  * where there is a document, type the detail where it is a number or a
- * link) and the NIRMAQ team tracks (the team marks each item verified
- * as it is checked).
+ * link). Team tracking lives on the separate team dashboard, not on
+ * this public page.
  *
  * Honest about what this page does and does not do: the working
  * checklist is saved on the visitor's own device only while they
@@ -55,8 +50,6 @@ import type {
  * promises an area, an FSI, or a return.
  */
 
-type DashboardView = "society" | "team";
-
 const STORAGE_KEY = "nirmaq.feasibility-documents.v1";
 const FILE_ACCEPT = ".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.csv";
 
@@ -64,7 +57,6 @@ type SavedState = {
   societyName: string;
   answers: DocumentAnswers;
   contact: DocumentsContact;
-  teamStatuses: TeamStatuses;
 };
 
 function loadSavedState(): SavedState {
@@ -72,7 +64,6 @@ function loadSavedState(): SavedState {
     societyName: "",
     answers: EMPTY_DOCUMENT_ANSWERS,
     contact: EMPTY_DOCUMENTS_CONTACT,
-    teamStatuses: EMPTY_TEAM_STATUSES,
   };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -104,13 +95,6 @@ function loadSavedState(): SavedState {
           ? parsed.contact
           : {}),
       },
-      teamStatuses: {
-        ...EMPTY_TEAM_STATUSES,
-        ...(typeof parsed.teamStatuses === "object" &&
-        parsed.teamStatuses !== null
-          ? parsed.teamStatuses
-          : {}),
-      },
     };
   } catch {
     return empty;
@@ -122,10 +106,6 @@ export function FeasibilityDocumentsPage() {
   const [societyName, setSocietyName] = useState(saved.societyName);
   const [answers, setAnswers] = useState<DocumentAnswers>(saved.answers);
   const [contact, setContact] = useState<DocumentsContact>(saved.contact);
-  const [teamStatuses, setTeamStatuses] = useState<TeamStatuses>(
-    saved.teamStatuses,
-  );
-  const [view, setView] = useState<DashboardView>("society");
   const [sendErrors, setSendErrors] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [sentReference, setSentReference] = useState<string | null>(null);
@@ -140,17 +120,15 @@ export function FeasibilityDocumentsPage() {
           societyName,
           answers,
           contact,
-          teamStatuses,
         }),
       );
     } catch {
       // Saving on this device is a convenience, not the handover — a
       // full or blocked local store must never break the page.
     }
-  }, [societyName, answers, contact, teamStatuses]);
+  }, [societyName, answers, contact]);
 
   const readiness = documentsReadiness(answers);
-  const team = teamReadiness(answers, teamStatuses);
   const bifurcation = bifurcationTotal(answers);
   const carpetTotal = carpetTotalSqft(answers);
   const carpetRows = carpetRowsGiven(answers);
@@ -207,10 +185,6 @@ export function FeasibilityDocumentsPage() {
     }));
   }
 
-  function setTeamStatus(id: DocumentId, status: TeamItemStatus) {
-    setTeamStatuses((current) => ({ ...current, [id]: status }));
-  }
-
   async function handleSend(event: FormEvent) {
     event.preventDefault();
     const errors = validateDocumentsSend(societyName, contact, answers);
@@ -238,11 +212,6 @@ export function FeasibilityDocumentsPage() {
     label: string;
     className: string;
   } {
-    if (teamStatuses[item.id] === "verified")
-      return {
-        label: "Verified by NIRMAQ team",
-        className: "experience-document-status--verified",
-      };
     if (isItemGiven(item, answers))
       return {
         label: "Given — awaiting check",
@@ -339,8 +308,9 @@ export function FeasibilityDocumentsPage() {
               </p>
             ) : (
               <p className="experience-step-note">
-                PDF, photo or scan — the file itself is emailed to
-                info@nirmaq.in when you send the checklist.
+                PDF, photo or scan — the file name is included when you
+                send the checklist. Email the file itself to
+                info@nirmaq.in.
               </p>
             )}
           </>
@@ -445,63 +415,6 @@ export function FeasibilityDocumentsPage() {
     }
   }
 
-  function renderTeamSummary(item: DocumentItem) {
-    switch (item.id) {
-      case "google_location":
-        return answers.google_location.trim() === "" ? (
-          <p className="experience-step-note">Not given yet.</p>
-        ) : (
-          <p>
-            <a
-              href={answers.google_location.trim()}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {answers.google_location.trim()}
-            </a>
-          </p>
-        );
-      case "cts_number":
-        return answers.cts_number.trim() === "" ? (
-          <p className="experience-step-note">Not given yet.</p>
-        ) : (
-          <p>
-            CTS number: <strong>{answers.cts_number.trim()}</strong>
-          </p>
-        );
-      case "dp_remark":
-      case "property_card":
-      case "conveyance":
-      case "member_list":
-        return answers[item.id].trim() === "" ? (
-          <p className="experience-step-note">No file chosen yet.</p>
-        ) : (
-          <p>
-            File chosen: <strong>{answers[item.id].trim()}</strong> — to
-            arrive by email to info@nirmaq.in.
-          </p>
-        );
-      case "bifurcation":
-        return bifurcation === null ? (
-          <p className="experience-step-note">Not given yet.</p>
-        ) : (
-          <p>
-            {answers.bifurcation.residential.trim()} residential,{" "}
-            {answers.bifurcation.commercial.trim()} commercial —{" "}
-            <strong>{bifurcation} members in total</strong>.
-          </p>
-        );
-      case "carpet_areas":
-        return carpetRows === 0 ? (
-          <p className="experience-step-note">Not given yet.</p>
-        ) : (
-          <p>
-            {carpetRows} flat{carpetRows === 1 ? "" : "s"} listed — total{" "}
-            <strong>{carpetTotal.toLocaleString("en-IN")} sq.ft</strong>.
-          </p>
-        );
-    }
-  }
 
   return (
     <div className="renova-experience">
@@ -554,398 +467,255 @@ export function FeasibilityDocumentsPage() {
           </label>
         </div>
 
-        <div
-          className="experience-view-toggle no-print"
-          role="group"
-          aria-label="Dashboard view"
+
+        <section
+          className={`experience-tentative-result ${
+            readiness.ready
+              ? "experience-tentative-result--favourable"
+              : "experience-tentative-result--challenging"
+          }`}
+          aria-label="Readiness for feasibility preparation"
         >
-          <button
-            type="button"
-            className="experience-button"
-            aria-pressed={view === "society"}
-            onClick={() => setView("society")}
+          <ClipboardCheck size={26} />
+          <span className="experience-eyebrow">
+            Readiness for feasibility preparation
+          </span>
+          <h3>
+            {readiness.ready
+              ? "Ready for feasibility preparation"
+              : `${readiness.compulsoryGiven} of ${readiness.compulsoryTotal} compulsory items given`}
+          </h3>
+          <div
+            className="experience-readiness-bar"
+            role="progressbar"
+            aria-valuenow={readiness.compulsoryGiven}
+            aria-valuemin={0}
+            aria-valuemax={readiness.compulsoryTotal}
+            aria-label="Compulsory items given"
           >
-            Society view
-          </button>
-          <button
-            type="button"
-            className="experience-button"
-            aria-pressed={view === "team"}
-            onClick={() => setView("team")}
-          >
-            Team view
-          </button>
-        </div>
-        <p className="experience-step-note no-print">
-          {view === "society"
-            ? "Society view — your committee gives each document or detail."
-            : "Team view — the NIRMAQ team tracks each society's documents and marks them verified as they are checked."}
-        </p>
-
-        {view === "society" ? (
-          <>
-            <section
-              className={`experience-tentative-result ${
-                readiness.ready
-                  ? "experience-tentative-result--favourable"
-                  : "experience-tentative-result--challenging"
-              }`}
-              aria-label="Readiness for feasibility preparation"
-            >
-              <ClipboardCheck size={26} />
-              <span className="experience-eyebrow">
-                Readiness for feasibility preparation
-              </span>
-              <h3>
-                {readiness.ready
-                  ? "Ready for feasibility preparation"
-                  : `${readiness.compulsoryGiven} of ${readiness.compulsoryTotal} compulsory items given`}
-              </h3>
-              <div
-                className="experience-readiness-bar"
-                role="progressbar"
-                aria-valuenow={readiness.compulsoryGiven}
-                aria-valuemin={0}
-                aria-valuemax={readiness.compulsoryTotal}
-                aria-label="Compulsory items given"
-              >
-                <span
-                  style={{
-                    width: `${(readiness.compulsoryGiven / readiness.compulsoryTotal) * 100}%`,
-                  }}
-                />
-              </div>
-              <p>
-                {readiness.totalGiven} of {readiness.total} items given in
-                total.
-              </p>
-              {readiness.ready ? (
-                <p>
-                  All six compulsory items are given. Send the checklist
-                  below and the team can start feasibility preparation.
-                </p>
-              ) : (
-                <ul>
-                  {readiness.missingCompulsory.map((item) => (
-                    <li key={item.id}>Still needed: {item.title}</li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            <div className="experience-documents-list">
-              {DOCUMENT_ITEMS.map((item, index) => {
-                const status = itemStatus(item);
-                return (
-                  <section
-                    className="experience-tentative-card experience-document-card"
-                    key={item.id}
-                    aria-label={item.title}
-                  >
-                    <div className="experience-document-head">
-                      <h2>
-                        {index + 1}. {item.title}
-                      </h2>
-                      <span
-                        className={`experience-document-status ${status.className}`}
-                      >
-                        {status.label}
-                      </span>
-                    </div>
-                    <p>
-                      {item.compulsory ? (
-                        <strong>Compulsory. </strong>
-                      ) : (
-                        <strong>Optional. </strong>
-                      )}
-                      {item.help}
-                    </p>
-                    {renderItemInput(item)}
-                  </section>
-                );
-              })}
-            </div>
-
-            <section className="experience-tentative-card">
-              <h2>Your contact — so we can reply</h2>
-              <div className="experience-form-row">
-                <label>
-                  Committee contact name
-                  <input
-                    type="text"
-                    placeholder="e.g. Anita Desai"
-                    value={contact.name}
-                    onChange={(event) =>
-                      setContact((current) => ({
-                        ...current,
-                        name: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-                <label>
-                  Role in the society
-                  <input
-                    type="text"
-                    placeholder="e.g. Secretary"
-                    value={contact.role}
-                    onChange={(event) =>
-                      setContact((current) => ({
-                        ...current,
-                        role: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </div>
-              <div className="experience-form-row">
-                <label>
-                  Phone
-                  <input
-                    type="text"
-                    inputMode="tel"
-                    placeholder="e.g. 98200 12345"
-                    value={contact.phone}
-                    onChange={(event) =>
-                      setContact((current) => ({
-                        ...current,
-                        phone: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-                <label>
-                  Email
-                  <input
-                    type="email"
-                    placeholder="e.g. secretary@society.in"
-                    value={contact.email}
-                    onChange={(event) =>
-                      setContact((current) => ({
-                        ...current,
-                        email: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </div>
-              <label className="experience-consent">
-                <input
-                  type="checkbox"
-                  checked={contact.consent}
-                  onChange={(event) =>
-                    setContact((current) => ({
-                      ...current,
-                      consent: event.target.checked,
-                    }))
-                  }
-                />
-                NIRMAQ may contact our society about this enquiry.
-              </label>
-            </section>
-
-            <section className="experience-tentative-card">
-              <h2>Anything specific to tell us? (compulsory)</h2>
-              <p>
-                If you want a specific regulation, a percentage of extra
-                area, or anything else — write it here. The NIRMAQ team
-                reads this before the detailed study, and it travels with
-                your enquiry.
-              </p>
-              <label>
-                Your remarks
-                <textarea
-                  rows={4}
-                  placeholder="e.g. We would like 20% extra area. If possible, we would like the redevelopment under Regulation 33(7)(B)."
-                  value={answers.remarks}
-                  onChange={(event) =>
-                    setAnswers((current) => ({
-                      ...current,
-                      remarks: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-            </section>
-
-            {sentReference ? (
-              <div className="experience-confirmation" role="status">
-                <CheckCircle2 size={32} />
-                <h3>Your checklist is with NIRMAQ.</h3>
-                <p>
-                  Reference: <strong>{sentReference}</strong>. Keep this
-                  for your records — the NIRMAQ team will review your
-                  checklist and be in touch.
-                </p>
-                <p>
-                  Remember to email the files you chose to info@nirmaq.in —
-                  the checklist alone does not carry the files.
-                </p>
-              </div>
-            ) : (
-              <form
-                className="experience-tentative-card no-print"
-                onSubmit={handleSend}
-              >
-                <h2>Send this checklist to NIRMAQ</h2>
-                <p>
-                  Sending the checklist does not send the files — attach the
-                  files you chose to an email to info@nirmaq.in. The
-                  checklist tells the team what is coming.
-                </p>
-                {sendErrors.length > 0 && (
-                  <div className="experience-error" role="alert">
-                    <strong>Please fix the following:</strong>
-                    <ul>
-                      {sendErrors.map((error) => (
-                        <li key={error}>{error}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {sendError && (
-                  <p className="experience-error" role="alert">
-                    {sendError} You can also email your checklist directly
-                    to info@nirmaq.in.
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  className="experience-button"
-                  disabled={sending}
-                >
-                  {sending
-                    ? "Sending…"
-                    : "Send this checklist to NIRMAQ"}
-                  <ArrowRight size={16} />
-                </button>
-              </form>
-            )}
-
-            <p className="no-print">
-              <button
-                type="button"
-                className="experience-button"
-                onClick={() => window.print()}
-              >
-                <Printer size={16} />
-                Print this checklist for your committee
-              </button>
+            <span
+              style={{
+                width: `${(readiness.compulsoryGiven / readiness.compulsoryTotal) * 100}%`,
+              }}
+            />
+          </div>
+          <p>
+            {readiness.totalGiven} of {readiness.total} items given in
+            total.
+          </p>
+          {readiness.ready ? (
+            <p>
+              All six compulsory items are given. Send the checklist
+              below and the team can start feasibility preparation.
             </p>
-          </>
-        ) : (
-          <>
-            <section
-              className="experience-tentative-result"
-              aria-label="Team tracking summary"
-            >
-              <ClipboardCheck size={26} />
-              <span className="experience-eyebrow">
-                Team tracking — {societyName.trim() || "Society not named yet"}
-              </span>
-              <h3>
-                {team.verifiedCompulsory} of {team.compulsoryTotal}{" "}
-                compulsory items verified
-              </h3>
-              <p>
-                {readiness.totalGiven} of {readiness.total} items given by
-                the society.
-              </p>
-              {team.blocking.length === 0 ? (
+          ) : (
+            <ul>
+              {readiness.missingCompulsory.map((item) => (
+                <li key={item.id}>Still needed: {item.title}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="experience-documents-list">
+          {DOCUMENT_ITEMS.map((item, index) => {
+            const status = itemStatus(item);
+            return (
+              <section
+                className="experience-tentative-card experience-document-card"
+                key={item.id}
+                aria-label={item.title}
+              >
+                <div className="experience-document-head">
+                  <h2>
+                    {index + 1}. {item.title}
+                  </h2>
+                  <span
+                    className={`experience-document-status ${status.className}`}
+                  >
+                    {status.label}
+                  </span>
+                </div>
                 <p>
-                  Nothing compulsory is blocking the detailed study — the
-                  team can start feasibility preparation.
+                  {item.compulsory ? (
+                    <strong>Compulsory. </strong>
+                  ) : (
+                    <strong>Optional. </strong>
+                  )}
+                  {item.help}
                 </p>
-              ) : (
+                {renderItemInput(item)}
+              </section>
+            );
+          })}
+        </div>
+
+        <section className="experience-tentative-card">
+          <h2>Your contact — so we can reply</h2>
+          <div className="experience-form-row">
+            <label>
+              Committee contact name
+              <input
+                type="text"
+                placeholder="e.g. Anita Desai"
+                value={contact.name}
+                onChange={(event) =>
+                  setContact((current) => ({
+                    ...current,
+                    name: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Role in the society
+              <input
+                type="text"
+                placeholder="e.g. Secretary"
+                value={contact.role}
+                onChange={(event) =>
+                  setContact((current) => ({
+                    ...current,
+                    role: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          </div>
+          <div className="experience-form-row">
+            <label>
+              Phone
+              <input
+                type="text"
+                inputMode="tel"
+                placeholder="e.g. 98200 12345"
+                value={contact.phone}
+                onChange={(event) =>
+                  setContact((current) => ({
+                    ...current,
+                    phone: event.target.value,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              Email
+              <input
+                type="email"
+                placeholder="e.g. secretary@society.in"
+                value={contact.email}
+                onChange={(event) =>
+                  setContact((current) => ({
+                    ...current,
+                    email: event.target.value,
+                  }))
+                }
+              />
+            </label>
+          </div>
+          <label className="experience-consent">
+            <input
+              type="checkbox"
+              checked={contact.consent}
+              onChange={(event) =>
+                setContact((current) => ({
+                  ...current,
+                  consent: event.target.checked,
+                }))
+              }
+            />
+            NIRMAQ may contact our society about this enquiry.
+          </label>
+        </section>
+
+        <section className="experience-tentative-card">
+          <h2>Anything specific to tell us? (compulsory)</h2>
+          <p>
+            If you want a specific regulation, a percentage of extra
+            area, or anything else — write it here. The NIRMAQ team
+            reads this before the detailed study, and it travels with
+            your enquiry.
+          </p>
+          <label>
+            Your remarks
+            <textarea
+              rows={4}
+              placeholder="e.g. We would like 20% extra area. If possible, we would like the redevelopment under Regulation 33(7)(B)."
+              value={answers.remarks}
+              onChange={(event) =>
+                setAnswers((current) => ({
+                  ...current,
+                  remarks: event.target.value,
+                }))
+              }
+            />
+          </label>
+        </section>
+
+        {sentReference ? (
+          <div className="experience-confirmation" role="status">
+            <CheckCircle2 size={32} />
+            <h3>Your checklist is with NIRMAQ.</h3>
+            <p>
+              Reference: <strong>{sentReference}</strong>. Keep this
+              for your records — the NIRMAQ team will review your
+              checklist and be in touch.
+            </p>
+            <p>
+              Remember to email the files you chose to info@nirmaq.in —
+              the checklist alone does not carry the files.
+            </p>
+          </div>
+        ) : (
+          <form
+            className="experience-tentative-card no-print"
+            onSubmit={handleSend}
+          >
+            <h2>Send this checklist to NIRMAQ</h2>
+            <p>
+              Sending the checklist does not send the files — attach the
+              files you chose to an email to info@nirmaq.in. The
+              checklist tells the team what is coming.
+            </p>
+            {sendErrors.length > 0 && (
+              <div className="experience-error" role="alert">
+                <strong>Please fix the following:</strong>
                 <ul>
-                  {team.blocking.map((item) => (
-                    <li key={item.id}>
-                      Still blocking: {item.title} —{" "}
-                      {isItemGiven(item, answers)
-                        ? "given, not verified yet"
-                        : "not given yet"}
-                    </li>
+                  {sendErrors.map((error) => (
+                    <li key={error}>{error}</li>
                   ))}
                 </ul>
-              )}
-              <p className="experience-tentative-disclaimer">
-                Team view — preview. In the live system the team sees every
-                society here, and marks each document verified as it is
-                checked.
+              </div>
+            )}
+            {sendError && (
+              <p className="experience-error" role="alert">
+                {sendError} You can also email your checklist directly
+                to info@nirmaq.in.
               </p>
-            </section>
-
-            <section className="experience-tentative-card">
-              <h2>Society&apos;s remarks</h2>
-              {answers.remarks.trim() ? (
-                <p>{answers.remarks.trim()}</p>
-              ) : (
-                <p>
-                  Not written yet — the society writes its remarks before
-                  sending.
-                </p>
-              )}
-            </section>
-
-            <div className="experience-documents-list">
-              {DOCUMENT_ITEMS.map((item, index) => {
-                const status = itemStatus(item);
-                return (
-                  <section
-                    className="experience-tentative-card experience-document-card"
-                    key={item.id}
-                    aria-label={item.title}
-                  >
-                    <div className="experience-document-head">
-                      <h2>
-                        {index + 1}. {item.title}
-                      </h2>
-                      <span
-                        className={`experience-document-status ${status.className}`}
-                      >
-                        {status.label}
-                      </span>
-                    </div>
-                    <p>
-                      {item.compulsory ? (
-                        <strong>Compulsory. </strong>
-                      ) : (
-                        <strong>Optional. </strong>
-                      )}
-                      {item.help}
-                    </p>
-                    {renderTeamSummary(item)}
-                    <div className="experience-document-actions no-print">
-                      <button
-                        type="button"
-                        className="experience-button"
-                        aria-pressed={teamStatuses[item.id] === "verified"}
-                        onClick={() => setTeamStatus(item.id, "verified")}
-                      >
-                        Mark verified
-                      </button>
-                      <button
-                        type="button"
-                        className="experience-button"
-                        aria-pressed={teamStatuses[item.id] === "needs_again"}
-                        onClick={() => setTeamStatus(item.id, "needs_again")}
-                      >
-                        Ask for another copy
-                      </button>
-                      <button
-                        type="button"
-                        className="experience-text-button"
-                        onClick={() => setTeamStatus(item.id, "awaiting")}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          </>
+            )}
+            <button
+              type="submit"
+              className="experience-button"
+              disabled={sending}
+            >
+              {sending
+                ? "Sending…"
+                : "Send this checklist to NIRMAQ"}
+              <ArrowRight size={16} />
+            </button>
+          </form>
         )}
+
+        <p className="no-print">
+          <button
+            type="button"
+            className="experience-button"
+            onClick={() => window.print()}
+          >
+            <Printer size={16} />
+            Print this checklist for your committee
+          </button>
+        </p>
       </main>
       <ExperienceFooter />
     </div>

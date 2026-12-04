@@ -61,12 +61,13 @@ export function GetStartedPage() {
             })}
           </div>
           <p className="experience-step-detail">
-            <strong>Registration is currently closed</strong> while production
-            acceptance checks are completed. For now, societies can check
+            <strong>Registration opens soon</strong> — for now, the
+            NIRMAQ team makes the introductions. Societies can check
             feasibility and prepare documents; developers, PMCs and
-            professionals can explore what is published. Prefer to talk first?{" "}
-            <Link href="/contact">Raise an enquiry</Link> — the team replies
-            from info@nirmaq.in.
+            professionals can explore what is published. Prefer to talk
+            first?{" "}
+            <Link href="/contact">Raise an enquiry</Link> — the team
+            replies from info@nirmaq.in.
           </p>
         </section>
       </main>

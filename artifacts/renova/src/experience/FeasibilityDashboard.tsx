@@ -494,7 +494,7 @@ export function FeasibilityDashboardPage() {
                   {renderFileField(
                     "conveyanceFiles",
                     "Conveyance – Attachment",
-                    "Upload one or more conveyance photos or documents · JPG, JPEG, PNG, PDF — the file itself is emailed to info@nirmaq.in when you send the record.",
+                    "Upload one or more conveyance photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
                   )}
                 </div>
                 <div>
@@ -504,7 +504,7 @@ export function FeasibilityDashboardPage() {
                   {renderFileField(
                     "dpRemarkFiles",
                     "DP Remark – Attachment",
-                    "Upload one or more photos or documents · JPG, JPEG, PNG, PDF — the file itself is emailed to info@nirmaq.in when you send the record.",
+                    "Upload one or more photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
                   )}
                 </div>
                 <label>
