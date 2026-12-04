@@ -82,6 +82,8 @@ const audiences = [
 export function RenovaHome() {
   const [step, setStep] = useState(0);
   const [showIntroVideo, setShowIntroVideo] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
 
   // While the intro-video overlay is open: Esc closes it and the page
   // behind it does not scroll. The <video> element only exists while
@@ -128,7 +130,11 @@ export function RenovaHome() {
               <button
                 type="button"
                 className="experience-discover"
-                onClick={() => setShowIntroVideo(true)}
+                onClick={() => {
+                  setVideoReady(false);
+                  setVideoFailed(false);
+                  setShowIntroVideo(true);
+                }}
               >
                 <span aria-hidden="true">▶</span> Discover How It Works
               </button>
@@ -382,10 +388,24 @@ export function RenovaHome() {
             </button>
             <video
               src={INTRO_VIDEO_SRC}
-              controls
+              poster="/homepage/hero-composite-desktop.webp"
+              preload="metadata"
+              controls={videoReady}
               playsInline
               autoPlay
+              onCanPlay={() => setVideoReady(true)}
+              onError={() => setVideoFailed(true)}
             />
+            {!videoReady && !videoFailed && (
+              <p className="experience-video-loading" role="status">
+                Loading video…
+              </p>
+            )}
+            {videoFailed && (
+              <p className="experience-video-loading" role="status">
+                The video could not be loaded. Please try again later.
+              </p>
+            )}
           </div>
         </div>
       )}

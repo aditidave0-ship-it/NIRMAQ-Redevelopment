@@ -54,28 +54,51 @@ export function ExperienceHeader() {
 export function ExperienceFooter() {
   return (
     <footer className="experience-footer">
-      <div>
-        <Link href="/" className="experience-brand">
-          <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="" />
-        </Link>
+      <div className="experience-footer-columns">
+        <div>
+          <h2 className="experience-footer-heading">NIRMAQ</h2>
+          <p>
+            Mumbai&apos;s redevelopment, reimagined. One connected platform
+            for housing societies, developers, PMCs and professionals.
+          </p>
+        </div>
+        <nav aria-label="Explore">
+          <h2 className="experience-footer-heading">Explore</h2>
+          <Link href="/">Home</Link>
+          <Link href="/feasibility-check">Feasibility</Link>
+          <Link href="/ecosystem">Ecosystem</Link>
+          <Link href="/knowledge-centre">Knowledge centre</Link>
+          <Link href="/contact">Contact</Link>
+        </nav>
+        <nav aria-label="Knowledge">
+          <h2 className="experience-footer-heading">Knowledge</h2>
+          <Link href="/knowledge-centre/dcpr-2034">DCPR 2034 guide</Link>
+          <Link href="/societies/documents">Documents checklist</Link>
+          <Link href="/knowledge-centre">
+            Full knowledge centre on nirmaq.in
+          </Link>
+        </nav>
+        <div>
+          <h2 className="experience-footer-heading">Contact</h2>
+          <p>
+            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
+          </p>
+          <p>Mumbai, Maharashtra</p>
+          {/* Phone line: add a <p><a href="tel:…">…</a></p> here once the
+              owner supplies a number. */}
+          <p>We reply within 1 working day.</p>
+        </div>
       </div>
-      <nav aria-label="Footer navigation">
-        <Link href="/ecosystem">Explore the ecosystem</Link>
-        <Link href="/knowledge-centre">Knowledge centre</Link>
-        <Link href="/contact">Contact / Enquiry</Link>
-        <Link href="/privacy">Privacy</Link>
-        <Link href="/privacy/request">Privacy request</Link>
-        <Link href="/terms">Terms</Link>
-        <Link href="/grievance">Grievance contact</Link>
-        <Link href="/platform/live?mode=login">Account login</Link>
-      </nav>
-      <p>
-        Email us at <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
-      </p>
-      <p>
-        NIRMAQ connects participants. Public profiles are not endorsements or
-        verified registrations.
-      </p>
+      <div className="experience-footer-legal">
+        <p>
+          General information to help societies understand the redevelopment
+          framework — not legal advice. Feasibility indications on this site
+          are a first look only; the detailed study is done by the NIRMAQ
+          team. Directory profiles are public profiles compiled from
+          official public sources and are not NIRMAQ-verified.
+        </p>
+        <p>© {new Date().getFullYear()} NIRMAQ · Mumbai</p>
+      </div>
     </footer>
   );
 }

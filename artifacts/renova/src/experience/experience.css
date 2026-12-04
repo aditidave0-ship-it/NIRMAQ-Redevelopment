@@ -300,10 +300,16 @@
   border: 1px solid #e7e0d6;
   border-radius: 18px;
   background: #fffdf9;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   transition:
     transform 0.2s,
     box-shadow 0.2s;
+}
+.experience-audience h2,
+.experience-audience h3 {
+  min-height: 2.6em;
 }
 .experience-audience:hover {
   transform: translateY(-3px);
@@ -334,6 +340,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
 }
 .experience-feasibility {
   margin-top: 70px;
@@ -526,28 +534,52 @@
   max-width: 760px;
 }
 .experience-footer {
-  background: #eee8df;
-  padding: 45px max(32px, calc((100vw - 1200px) / 2));
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+  background: #141d39;
+  color: #f7f2ea;
+  padding: 56px max(32px, calc((100vw - 1200px) / 2)) 32px;
 }
-.experience-footer .experience-brand {
-  align-items: flex-start;
+.experience-footer-columns {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr 1fr;
+  gap: 32px;
+}
+.experience-footer-heading {
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #f7f2ea;
+  margin: 0 0 18px;
 }
 .experience-footer p {
-  font-size: 12px;
-  margin-top: 18px;
-}
-.experience-footer > p {
-  grid-column: 1/-1;
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0 0 10px;
+  color: #d8d2c6;
 }
 .experience-footer nav {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-content: start;
-  gap: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
   font-size: 13px;
+}
+.experience-footer nav a,
+.experience-footer p a {
+  color: #f7f2ea;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.experience-footer-legal {
+  margin-top: 44px;
+  padding-top: 24px;
+  border-top: 1px solid #2b3a5e;
+}
+.experience-footer-legal p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #b9b3a6;
+  margin: 0 0 8px;
 }
 .renova-home-underlay {
   transition: opacity 0.82s;
@@ -769,8 +801,11 @@
     padding: 22px 18px;
   }
   .experience-footer {
-    padding: 35px 20px;
+    padding: 40px 20px 28px;
+  }
+  .experience-footer-columns {
     grid-template-columns: 1fr;
+    gap: 28px;
   }
   .experience-footer nav {
     font-size: 12px;
@@ -1302,6 +1337,18 @@
   max-height: 78vh;
   border-radius: 10px;
   background: #0e1425;
+}
+.experience-video-loading {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  margin: 0;
+  color: #f7f2ea;
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
 }
 .experience-video-close {
   position: absolute;
