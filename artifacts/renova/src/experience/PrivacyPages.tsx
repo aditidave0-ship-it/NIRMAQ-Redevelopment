@@ -1,5 +1,12 @@
+import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { ExperienceFooter, ExperienceHeader } from "./Header";
+import {
+  fetchServerAnalyticsConsent,
+  getAnalyticsConsent,
+  setAnalyticsConsent,
+  type AnalyticsConsent,
+} from "../lib/analytics";
 
 type PageName = "privacy" | "terms" | "grievance";
 
@@ -102,6 +109,24 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
+        <h3>Analytics and cookies</h3>
+        <p>
+          NIRMAQ uses Google Analytics (GA4) only to understand which pages
+          visitors find useful — page views, with IP addresses anonymised.
+          Analytics runs only if you accept it, and only once a Measurement
+          ID is configured. <strong>No Measurement ID is configured today,
+          so nothing is collected at all</strong>, accepted or not.
+        </p>
+        <p>
+          Your choice is stored in your browser and recorded on
+          NIRMAQ&apos;s server, so withdrawing it holds even if you clear
+          your browser storage. Withdrawing stops any future collection; a
+          tag already loaded on the current page is not unloaded by
+          withdrawing, but no later page load will load it again.
+        </p>
+        <AnalyticsChoiceControls />
+      </article>
+      <article>
         <h3>File a privacy request</h3>
         <p>
           Ask NIRMAQ to show, correct or delete the personal data it holds about
@@ -109,6 +134,73 @@ function PrivacyDraft() {
         </p>
       </article>
     </div>
+  );
+}
+
+// Prompt J Run 4 (H3-1) — the withdrawal control. Shows the visitor's
+// current analytics choice (server choice wins over the browser's) and
+// lets them change it at any time. Withdrawing calls setAnalyticsConsent,
+// which records the withdrawal server-side as well as locally.
+function AnalyticsChoiceControls() {
+  const [choice, setChoice] = useState<AnalyticsConsent | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchServerAnalyticsConsent().then((serverChoice) => {
+      if (cancelled) return;
+      setChoice(serverChoice ?? getAnalyticsConsent());
+      setLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function choose(value: AnalyticsConsent) {
+    setAnalyticsConsent(value);
+    setChoice(value);
+  }
+
+  return (
+    <p>
+      Your current analytics choice:{" "}
+      <strong>
+        {!loaded
+          ? "checking…"
+          : choice === "granted"
+            ? "accepted"
+            : choice === "denied"
+              ? "declined"
+              : "not chosen yet"}
+      </strong>
+      .{" "}
+      <button
+        type="button"
+        className="experience-text-link"
+        onClick={() => choose("denied")}
+      >
+        Withdraw analytics consent
+      </button>{" "}
+      <button
+        type="button"
+        className="experience-text-link"
+        onClick={() => choose("granted")}
+      >
+        Accept analytics
+      </button>{" "}
+      <button
+        type="button"
+        className="experience-text-link"
+        onClick={() =>
+          window.dispatchEvent(
+            new Event("nirmaq:reopen-analytics-consent"),
+          )
+        }
+      >
+        Re-open the consent banner
+      </button>
+    </p>
   );
 }
 

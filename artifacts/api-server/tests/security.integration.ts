@@ -16,6 +16,7 @@ import {
   authTokens,
   authRateLimits,
   enquiries,
+  opportunities,
   feasibilityRequests,
   feasibilityDocuments,
   feasibilityStatusHistory,
@@ -427,6 +428,67 @@ try {
     "TEST ONLY edited draft",
   );
   checks++;
+  // Prompt J Run 4 (N3): only an Admin publishes now. The suite's admin
+  // fixture is created later (feasibility section); the opportunity gate
+  // needs one here.
+  const [oppAdmin] = await db
+    .insert(users)
+    .values({
+      email: "opp-admin@example.invalid",
+      displayName: "TEST ONLY opportunity admin",
+      role: "ADMIN",
+      passwordHash: hashPassword("test-admin-password"),
+      emailVerifiedAt: new Date(),
+    })
+    .returning();
+  let oppAdminCookie = "";
+  await createSession(
+    db as never,
+    oppAdmin.id,
+    {
+      cookie(_name: string, value: string) {
+        oppAdminCookie = `renova_session=${value}`;
+      },
+    } as never,
+    0,
+  );
+  // The society publish endpoint now SUBMITS for review (DRAFT ->
+  // UNDER_REVIEW): the public directory (PUBLISHED only) does not list
+  // it yet.
+  const submitted = await request(
+    `/societies/me/opportunities/${opportunity.id}/publish`,
+    "POST",
+    a.cookie,
+    {},
+  );
+  assert.equal(submitted.status, 200);
+  checks++;
+  assert.equal(
+    ((await submitted.json()) as any).opportunity.status,
+    "UNDER_REVIEW",
+  );
+  checks++;
+  assert.equal(
+    (await request(`/opportunities/${opportunity.id}`, "GET", dev.cookie))
+      .status,
+    404,
+  );
+  checks++;
+  // A society cannot publish its own brief through the admin gate, and a
+  // second submit is refused — only an Admin moves UNDER_REVIEW to
+  // PUBLISHED.
+  assert.equal(
+    (
+      await request(
+        `/admin/opportunities/${opportunity.id}/publish`,
+        "POST",
+        a.cookie,
+        {},
+      )
+    ).status,
+    403,
+  );
+  checks++;
   assert.equal(
     (
       await request(
@@ -436,8 +498,21 @@ try {
         {},
       )
     ).status,
-    200,
+    409,
   );
+  checks++;
+  const adminPublished = await request(
+    `/admin/opportunities/${opportunity.id}/publish`,
+    "POST",
+    oppAdminCookie,
+    {},
+  );
+  assert.equal(adminPublished.status, 200);
+  checks++;
+  const adminPublishedBody = (await adminPublished.json()) as any;
+  assert.equal(adminPublishedBody.opportunity.status, "PUBLISHED");
+  checks++;
+  assert.ok(adminPublishedBody.opportunity.publishedAt);
   checks++;
   const published = await request(
     `/opportunities/${opportunity.id}`,
@@ -467,12 +542,28 @@ try {
   checks++;
   const { opportunity: wildcardOpportunity } =
     (await wildcardCreated.json()) as any;
+  // Society submit goes to UNDER_REVIEW; the Admin publishes it, and
+  // only then does the public directory list it (the search tests below
+  // need it PUBLISHED).
+  const wildcardSubmitted = await request(
+    `/societies/me/opportunities/${wildcardOpportunity.id}/publish`,
+    "POST",
+    a.cookie,
+    {},
+  );
+  assert.equal(wildcardSubmitted.status, 200);
+  checks++;
+  assert.equal(
+    ((await wildcardSubmitted.json()) as any).opportunity.status,
+    "UNDER_REVIEW",
+  );
+  checks++;
   assert.equal(
     (
       await request(
-        `/societies/me/opportunities/${wildcardOpportunity.id}/publish`,
+        `/admin/opportunities/${wildcardOpportunity.id}/publish`,
         "POST",
-        a.cookie,
+        oppAdminCookie,
         {},
       )
     ).status,
@@ -626,6 +717,154 @@ try {
       )
     ).status,
     409,
+  );
+  checks++;
+  // --- Prompt J Run 4 (N3): opportunity quota + publish gate -----------
+  // Creation had no quota and publish:true went straight to the public
+  // directory. Now: 5/day per society, 5 open per society, and
+  // publish:true submits for review (UNDER_REVIEW, publishedAt null) —
+  // only an Admin publishes. The two bounds are proved apart: the rate
+  // binds with the cap free (all closed), and the cap binds with the
+  // rate cleared.
+  const capSociety = await account("SOCIETY", 3);
+  const capDraft = (n: number) => ({
+    title: `TEST ONLY cap ${n}`,
+    location: "Mumbai",
+    description: "TEST ONLY opportunity cap check",
+    publish: false,
+  });
+  const capIds: string[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const createdCap = await request(
+      "/opportunities",
+      "POST",
+      capSociety.cookie,
+      capDraft(i),
+    );
+    assert.equal(createdCap.status, 201, `opportunity create ${i} of 5`);
+    checks++;
+    capIds.push(((await createdCap.json()) as any).opportunity.id);
+  }
+  // The 6th create is refused and creates nothing — 5 open already.
+  assert.equal(
+    (await request("/opportunities", "POST", capSociety.cookie, capDraft(6)))
+      .status,
+    429,
+    "the 6th opportunity for one society is refused",
+  );
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(opportunities)
+        .where(
+          eq(
+            opportunities.societyId,
+            (
+              await db
+                .select()
+                .from(societies)
+                .where(eq(societies.organizationId, capSociety.org.id))
+            )[0].id,
+          ),
+        )
+    ).length,
+    5,
+    "a refused opportunity create writes no row",
+  );
+  checks++;
+  // The rate binds on its own: a second society creates 5, closes all 5
+  // (open cap free), and the 6th create is still refused — 5/day used.
+  const rateSociety = await account("SOCIETY", 4);
+  const rateIds: string[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const createdRate = await request(
+      "/opportunities",
+      "POST",
+      rateSociety.cookie,
+      capDraft(i),
+    );
+    assert.equal(createdRate.status, 201, `rate opportunity ${i} of 5`);
+    checks++;
+    rateIds.push(((await createdRate.json()) as any).opportunity.id);
+  }
+  for (const id of rateIds) {
+    assert.equal(
+      (
+        await request(
+          `/societies/me/opportunities/${id}/close`,
+          "POST",
+          rateSociety.cookie,
+          {},
+        )
+      ).status,
+      200,
+    );
+    checks++;
+  }
+  assert.equal(
+    (await request("/opportunities", "POST", rateSociety.cookie, capDraft(6)))
+      .status,
+    429,
+    "the 6th create in a day is refused even with no open opportunities",
+  );
+  checks++;
+  // The cap binds on its own: close one of the first society's 5, clear
+  // its per-society rate bucket, and a create succeeds — 4 open, not 5.
+  assert.equal(
+    (
+      await request(
+        `/societies/me/opportunities/${capIds[0]}/close`,
+        "POST",
+        capSociety.cookie,
+        {},
+      )
+    ).status,
+    200,
+  );
+  checks++;
+  await db.delete(authRateLimits).where(
+    and(
+      eq(authRateLimits.action, "OPPORTUNITY_CREATE"),
+      eq(
+        authRateLimits.subjectHash,
+        authRateLimitSubject("organization", capSociety.org.id),
+      ),
+    ),
+  );
+  assert.equal(
+    (await request("/opportunities", "POST", capSociety.cookie, capDraft(6)))
+      .status,
+    201,
+    "closing an opportunity frees a slot under the cap",
+  );
+  checks++;
+  // publish:true on create submits for review — never straight to the
+  // public directory.
+  const submitSociety = await account("SOCIETY", 5);
+  const submittedCreate = await request("/opportunities", "POST", submitSociety.cookie, {
+    title: "TEST ONLY submit on create",
+    location: "Mumbai",
+    description: "TEST ONLY publish:true submits for review",
+    publish: true,
+  });
+  assert.equal(submittedCreate.status, 201);
+  checks++;
+  const submittedOpportunity = (await submittedCreate.json()) as any;
+  assert.equal(submittedOpportunity.opportunity.status, "UNDER_REVIEW");
+  checks++;
+  assert.equal(submittedOpportunity.opportunity.publishedAt, null);
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/opportunities/${submittedOpportunity.opportunity.id}`,
+        "GET",
+        dev.cookie,
+      )
+    ).status,
+    404,
   );
   checks++;
   const profile = {
@@ -1217,14 +1456,19 @@ try {
     contentType = "application/pdf",
     ip?: string,
   ) {
+    // Prompt J Run 4 (H3-3): fileName/category travel in request headers
+    // now, not the URL query string — the query form is refused (400)
+    // below, so a stale caller fails loudly instead of leaking document
+    // metadata into edge/proxy logs, history and referers.
     return fetch(
-      targetOrigin +
-        `/api/feasibility/${requestId}/documents?fileName=${encodeURIComponent("test-only.pdf")}&category=${encodeURIComponent("TEST ONLY")}`,
+      targetOrigin + `/api/feasibility/${requestId}/documents`,
       {
         method: "POST",
         headers: {
           "content-type": contentType,
           cookie,
+          "x-feasibility-filename": encodeURIComponent("test-only.pdf"),
+          "x-feasibility-category": encodeURIComponent("TEST ONLY"),
           ...(ip ? { "x-forwarded-for": ip } : {}),
         },
         body,
@@ -1354,6 +1598,26 @@ try {
       )
     ).status,
     413,
+  );
+  checks++;
+  // Prompt J Run 4 (H3-3): the old query-string form is refused outright
+  // (400) — a stale caller fails loudly instead of silently leaking the
+  // document name and category into logs. A guard refusal: no quota
+  // consumed, no Blob object written.
+  assert.equal(
+    (
+      await fetch(
+        origin +
+          `/api/feasibility/${docRequest.id}/documents?fileName=${encodeURIComponent("test-only.pdf")}&category=${encodeURIComponent("TEST ONLY")}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/pdf", cookie: d.cookie },
+          body: pdf,
+        },
+      )
+    ).status,
+    400,
+    "fileName/category in the query string are refused",
   );
   checks++;
   assert.equal(putCalls.length, 0, "refused uploads wrote no Blob object");
@@ -1856,6 +2120,38 @@ try {
     );
     checks++;
   }
+  // Prompt J Run 4 (H3-4): a JSON session cookie (j:{...}) used to throw
+  // inside hashToken, so /auth/me and /auth/logout 500d — logout failing
+  // with the session and the cookie alive. A non-string cookie is now
+  // treated as no session: 401 for authed reads, and logout still
+  // succeeds (204) and clears the cookie. There is no bypass here — the
+  // throw used to happen before any DB lookup.
+  const jsonCookie = "renova_session=j:{}";
+  assert.equal(
+    (await request("/auth/me", "GET", jsonCookie)).status,
+    401,
+    "a JSON session cookie reads as no session, not a 500",
+  );
+  checks++;
+  assert.equal(
+    (await request("/auth/sessions", "GET", jsonCookie)).status,
+    401,
+    "a JSON session cookie lists no sessions, not a 500",
+  );
+  checks++;
+  const jsonLogout = await request("/auth/logout", "POST", jsonCookie, {});
+  assert.equal(
+    jsonLogout.status,
+    204,
+    "logout with a JSON session cookie still succeeds",
+  );
+  checks++;
+  assert.match(
+    jsonLogout.headers.get("set-cookie") ?? "",
+    /renova_session=/,
+    "logout with a JSON session cookie still clears the cookie",
+  );
+  checks++;
   // Global cap, LAST: with the global bucket seeded to 999, a request from
   // one IP is the 1000th (allowed) and a request from a different IP — IP
   // rotation — is refused. After this the global bucket is full, so no
@@ -2057,6 +2353,167 @@ try {
     "the live bucket is kept",
   );
   checks++;
+  // Prompt J Run 4 (C3 residual + N5 + N1): the scheduled prune trigger
+  // Vercel Cron can actually call — GET /admin/rate-limits/prune-cron,
+  // cron-secret-guarded (Cron invokes GET only and cannot hold an Admin
+  // session, so the old POST-to-an-admin-endpoint path could never run).
+  // One daily run now prunes all three growth paths: expired rate-limit
+  // buckets, expired auth sessions/tokens, and unverified accounts older
+  // than 72h. The endpoint lives on the production router composition
+  // (routes/index.ts), so it is exercised through the mini app.
+  const previousCronSecret = process.env.RENOVA_CRON_SECRET;
+  const previousVercelCronSecret = process.env.CRON_SECRET;
+  process.env.RENOVA_CRON_SECRET = "TEST-ONLY-cron-secret";
+  delete process.env.CRON_SECRET;
+  try {
+    const cronIp = "203.0.113.210";
+    const cronFetch = (secret?: string) =>
+      fetch(miniOrigin + "/api/admin/rate-limits/prune-cron", {
+        method: "GET",
+        headers: {
+          ...(secret ? { "x-renova-cron-secret": secret } : {}),
+          "x-forwarded-for": cronIp,
+        },
+      });
+    // No secret and a wrong secret answer alike: 503, no oracle about
+    // which is missing.
+    assert.equal(
+      (await cronFetch()).status,
+      503,
+      "the prune cron without a secret is refused",
+    );
+    checks++;
+    assert.equal(
+      (await cronFetch("wrong-secret")).status,
+      503,
+      "the prune cron with a wrong secret is refused",
+    );
+    checks++;
+    // One seeded row per prune path.
+    const pruneCronSubject = authRateLimitSubject(
+      "203.0.113.211",
+      "prune-cron-expired@example.invalid",
+    );
+    await db.insert(authRateLimits).values({
+      action: "LOGIN",
+      subjectHash: pruneCronSubject,
+      windowStartedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+      requestCount: 3,
+    });
+    const [staleUser] = await db
+      .insert(users)
+      .values({
+        email: "prune-stale@example.invalid",
+        displayName: "TEST ONLY stale unverified",
+        role: "SOCIETY",
+        passwordHash: hashPassword("test-only-stale"),
+        emailVerifiedAt: null,
+        isActive: false,
+        createdAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000),
+      })
+      .returning();
+    await db.insert(authSessions).values({
+      userId: a.user.id,
+      tokenHash: "TEST-ONLY-expired-session-hash",
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    await db.insert(authTokens).values({
+      userId: a.user.id,
+      purpose: "PASSWORD_RESET",
+      tokenHash: "TEST-ONLY-expired-token-hash",
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const cronRun = await cronFetch("TEST-ONLY-cron-secret");
+    assert.equal(cronRun.status, 200);
+    checks++;
+    const cronBody = (await cronRun.json()) as any;
+    assert.ok(
+      cronBody.deletedRateLimitBuckets >= 1,
+      "the cron run prunes expired rate-limit buckets",
+    );
+    checks++;
+    assert.ok(
+      cronBody.deletedExpiredSessions >= 1,
+      "the cron run prunes expired auth sessions",
+    );
+    checks++;
+    assert.ok(
+      cronBody.deletedExpiredTokens >= 1,
+      "the cron run prunes expired auth tokens",
+    );
+    checks++;
+    assert.ok(
+      cronBody.deletedUnverifiedAccounts >= 1,
+      "the cron run prunes unverified accounts older than 72h",
+    );
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(authRateLimits)
+          .where(eq(authRateLimits.subjectHash, pruneCronSubject))
+      ).length,
+      0,
+      "the seeded expired bucket is gone",
+    );
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(authSessions)
+          .where(eq(authSessions.tokenHash, "TEST-ONLY-expired-session-hash"))
+      ).length,
+      0,
+      "the seeded expired session is gone",
+    );
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(authTokens)
+          .where(eq(authTokens.tokenHash, "TEST-ONLY-expired-token-hash"))
+      ).length,
+      0,
+      "the seeded expired token is gone",
+    );
+    checks++;
+    assert.equal(
+      (await db.select().from(users).where(eq(users.id, staleUser.id)))
+        .length,
+      0,
+      "the seeded stale unverified account is gone",
+    );
+    checks++;
+    // The admin POST endpoint runs the same three prunes: a second run
+    // immediately after finds nothing left to delete.
+    const manualPrune = await miniRequest(
+      "/admin/rate-limits/prune",
+      "POST",
+      adminCookie,
+      {},
+      cronIp,
+    );
+    assert.equal(manualPrune.status, 200);
+    checks++;
+    const manualBody = (await manualPrune.json()) as any;
+    assert.equal(manualBody.deletedRateLimitBuckets, 0);
+    checks++;
+    assert.equal(manualBody.deletedExpiredSessions, 0);
+    checks++;
+    assert.equal(manualBody.deletedExpiredTokens, 0);
+    checks++;
+    assert.equal(manualBody.deletedUnverifiedAccounts, 0);
+    checks++;
+  } finally {
+    if (previousCronSecret === undefined)
+      delete process.env.RENOVA_CRON_SECRET;
+    else process.env.RENOVA_CRON_SECRET = previousCronSecret;
+    if (previousVercelCronSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousVercelCronSecret;
+  }
   checks += await testSandboxAndEmail(
     origin,
     a.cookie,
@@ -2399,10 +2856,12 @@ try {
         new URL(link).hash.slice("#reset=".length),
       );
     };
-    // B1 — OTP: 10 wrong codes (5 + 5 across two codes, each code's own
-    // attempt cap is 5) do not lock the victim out — the victim's fresh
-    // code still verifies. The old pre-check design would refuse this
-    // 11th verification attempt with 429.
+    // B1 — OTP: 10 wrong codes against one code do not lock the victim
+    // out — the code still verifies. Prompt J Run 4 (N2): the wrong-guess
+    // counter no longer kills the live code, so a resend re-sends the
+    // SAME code (not a rotation) and the victim's original code still
+    // verifies after all 10 wrong guesses. Guessing is bounded by the
+    // VERIFY_EMAIL rate limiters, not by the counter.
     const v3 = await unverifiedUserWithOtp("b1-victim-otp@example.invalid");
     const otpAttackerIp = "203.0.113.61";
     const wrongOtp = v3.otp === "000000" ? "000001" : "000000";
@@ -2422,8 +2881,9 @@ try {
       );
       checks++;
     }
-    // The first code is attempt-exhausted, so a resend rotates to a
-    // fresh code (the 60 s cooldown is backdated past, as in the
+    // Prompt J Run 4 (N2): five wrong guesses no longer exhaust the
+    // code, so a resend re-sends the SAME live code instead of rotating
+    // to a fresh one (the 60 s cooldown is backdated past, as in the
     // delivery suite).
     await db
       .update(authTokens)
@@ -2446,10 +2906,10 @@ try {
     assert.equal(sentMail.length, 1);
     checks++;
     const secondCode = emailedCode(v3.user.email);
-    assert.notEqual(
+    assert.equal(
       secondCode,
       v3.otp,
-      "an exhausted code rotates on resend",
+      "a resend re-sends the same live code after 5 wrong guesses",
     );
     checks++;
     const secondWrongOtp = secondCode === "000000" ? "000001" : "000000";
@@ -2499,7 +2959,7 @@ try {
         )
       ).status,
       200,
-      "the victim verifies with a fresh code after 10 wrong guesses",
+      "the victim verifies with the same code after 10 wrong guesses",
     );
     checks++;
     // B1 — seeded-bucket proof for OTP: with the per-account bucket

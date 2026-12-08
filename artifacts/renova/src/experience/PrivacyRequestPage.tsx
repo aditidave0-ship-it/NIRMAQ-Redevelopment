@@ -28,15 +28,102 @@ export function PrivacyRequestPage() {
   const [verified, setVerified] = useState<{
     reference: string;
     status: string;
+    // Prompt J Run 4 (N4) — the status token, held in React state only
+    // for this page visit. It is never written to localStorage, a cookie
+    // or the URL: every status read ROTATES it, so the stored value must
+    // be replaced after each check (see checkStatus below), and a token
+    // that survives a reload in storage would go stale without the
+    // requester knowing why. If the token is lost — the page was reloaded
+    // or the browser closed — the "Email me a fresh status link" button
+    // re-issues it (POST .../status/reissue), so the requester is never
+    // stranded. The previous comment said the token was deliberately not
+    // stored at all; holding it in memory for the visit keeps status
+    // checks usable while the token stays out of every persistent store.
+    statusToken: string | null;
+    history: Array<{ action: string; createdAt: string }>;
   } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [reissueNotice, setReissueNotice] = useState("");
+
+  async function checkStatus() {
+    if (!verified || !verified.statusToken || checking) return;
+    setChecking(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/privacy/requests/${encodeURIComponent(verified.reference)}/status`,
+        {
+          method: "GET",
+          credentials: "same-origin",
+          headers: {
+            "x-privacy-status-token": verified.statusToken,
+          },
+        },
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok || typeof result?.request?.status !== "string")
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "This status link is no longer valid. Ask for a fresh one below.",
+        );
+      setVerified({
+        reference: verified.reference,
+        status: String(result.request.status),
+        statusToken:
+          typeof result.statusToken === "string"
+            ? result.statusToken
+            : null,
+        history: Array.isArray(result.history) ? result.history : [],
+      });
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not check status. Ask for a fresh status link below.",
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function reissueStatusLink() {
+    if (!verified || checking) return;
+    setChecking(true);
+    setError("");
+    setReissueNotice("");
+    try {
+      const response = await fetch(
+        `/api/privacy/requests/${encodeURIComponent(verified.reference)}/status/reissue`,
+        { method: "POST", credentials: "same-origin" },
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok)
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "Could not send a fresh status link.",
+        );
+      setReissueNotice(
+        "A fresh verification link is on its way to the email address on the request. Use it to get a new status link.",
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not send a fresh status link.",
+      );
+    } finally {
+      setChecking(false);
+    }
+  }
 
   // Prompt J Run 3 — the verification email links here with the token in
   // the URL fragment (/privacy?reference=...#verify=...), never in the
   // query string. On landing, read the token from the fragment, POST it
   // in the request body, then strip the fragment from the address bar so
   // the token does not linger there. The status token the API returns is
-  // deliberately not stored or shown: the team emails the requester on
-  // every status change, so there is nothing to keep on this device.
+  // held in memory only for this visit (see above) — never persisted.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const reference = params.get("reference");
@@ -74,6 +161,11 @@ export function PrivacyRequestPage() {
         setVerified({
           reference: String(result.reference),
           status: String(result.status || "SUBMITTED"),
+          statusToken:
+            typeof result.statusToken === "string"
+              ? result.statusToken
+              : null,
+          history: Array.isArray(result.history) ? result.history : [],
         });
       })
       .catch((cause) => {
@@ -151,10 +243,45 @@ export function PrivacyRequestPage() {
               <strong>{verified.status}</strong>. The NIRMAQ team will
               review the request and email you on every update.
             </p>
+            {verified.history.length > 0 && (
+              <p>
+                History:{" "}
+                {verified.history.map((event) => event.action).join(" → ")}.
+              </p>
+            )}
             <p>
               Erasure, where it applies, happens only after legal review —
               nothing is deleted by filing this request.
             </p>
+            {verified.statusToken ? (
+              <p>
+                <button
+                  className="experience-button"
+                  type="button"
+                  disabled={checking}
+                  onClick={() => void checkStatus()}
+                >
+                  {checking ? "Checking…" : "Check status"}
+                </button>
+              </p>
+            ) : null}
+            <p>
+              Lost your status link?{" "}
+              <button
+                className="experience-text-link"
+                type="button"
+                disabled={checking}
+                onClick={() => void reissueStatusLink()}
+              >
+                Email me a fresh status link
+              </button>
+            </p>
+            {reissueNotice && <p role="status">{reissueNotice}</p>}
+            {error && (
+              <p role="alert" className="live-error">
+                {error}
+              </p>
+            )}
             <Link href="/privacy">Back to privacy information</Link>
           </div>
         </main>

@@ -1216,7 +1216,7 @@ function SocietyView({ view }: { view: string }) {
       });
       setMessage(
         form.get("publish") === "on"
-          ? "Opportunity published. Developers and PMCs can now discover it."
+          ? "Opportunity submitted for review. The NIRMAQ team publishes it after review — it is not public yet."
           : "Draft saved privately.",
       );
       formElement.reset();

@@ -110,7 +110,7 @@ export function OpportunityEditor({
         });
       setNotice(
         publish
-          ? "Opportunity published. Developers and PMCs can discover this brief."
+          ? "Opportunity submitted for review. The NIRMAQ team publishes it after review — developers and PMCs cannot discover it until then."
           : "Private draft saved to your society.",
       );
       if (!selected) {
@@ -148,8 +148,9 @@ export function OpportunityEditor({
             : "Create a redevelopment opportunity"}
         </h2>
         <p>
-          Share factual details. Publishing makes this brief available to
-          authorized Developer and PMC accounts.
+          Share factual details. Submitting for review sends this brief to
+          the NIRMAQ team; an Admin publishes it after review, and only
+          then is it available to authorized Developer and PMC accounts.
         </p>
       </div>
       {loading && <p role="status">Checking draft access…</p>}
@@ -270,8 +271,8 @@ export function OpportunityEditor({
             ))}
           </dl>
           <p>
-            A draft stays private. Publish only information your society is
-            ready to share.
+            A draft stays private. Submit for review only information your
+            society is ready to share.
           </p>
           <div className="live-actions">
             <button disabled={busy} type="button" onClick={() => setStep(0)}>
@@ -290,7 +291,7 @@ export function OpportunityEditor({
               type="button"
               onClick={() => void save(true)}
             >
-              {busy ? "Saving…" : "Publish opportunity"}
+              {busy ? "Saving…" : "Submit for review"}
               <ArrowRight size={16} />
             </button>
           </div>

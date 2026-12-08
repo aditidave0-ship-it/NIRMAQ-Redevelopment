@@ -8,7 +8,16 @@
 // reinterpretation of old consent.
 export const CONSENT_VERSION = "v1";
 
-export const CONSENT_PURPOSES = ["ENQUIRY_RESPONSE"] as const;
+// Prompt J Run 4 follow-up (H3-1): ANALYTICS joins ENQUIRY_RESPONSE.
+// The purpose column is a free varchar(80), so adding a purpose needs no
+// migration. Analytics consent is recorded in the same append-only ledger
+// (see analyticsConsentEvent below) for identified subjects; anonymous
+// visitors are recorded server-side too, in audit_logs keyed by their
+// browser visitor id (see lib/analytics-consent.ts) — the ledger's
+// subject model is ENQUIRY | ACCOUNT with a NOT NULL email, which an
+// anonymous visitor has neither of, and inventing a fake email or a new
+// subject type would need a migration the Phase B baseline forbids.
+export const CONSENT_PURPOSES = ["ENQUIRY_RESPONSE", "ANALYTICS"] as const;
 export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
 
 export type ConsentAction = "GIVEN" | "WITHDRAWN";
@@ -72,6 +81,36 @@ export function consentWithdrawalEvent(subject: {
     metadata: {
       withdrawnVia: "consent-withdrawal-api",
       ...(subject.reason ? { reason: subject.reason } : {}),
+    },
+  };
+}
+
+// Prompt J Run 4 follow-up (H3-1) — analytics consent, same ledger,
+// same rules: a grant appends GIVEN, a withdrawal appends WITHDRAWN;
+// nothing is ever updated or deleted. Used only for identified subjects
+// (signed-in users: subjectType ACCOUNT, subjectId the user id). The
+// grant/withdrawal of analytics consent is also an audit event — the
+// route records PRIVACY_CONSENT_GIVEN / PRIVACY_CONSENT_WITHDRAWN in
+// audit_logs alongside the ledger row, so the consent history is visible
+// from /privacy/consent/me (ledger) and from the audit trail.
+export function analyticsConsentEvent(subject: {
+  subjectType: ConsentSubjectType;
+  subjectId: string;
+  email: string;
+  choice: "granted" | "denied";
+}) {
+  return {
+    subjectType: subject.subjectType,
+    subjectId: subject.subjectId,
+    email: subject.email,
+    purpose: "ANALYTICS" as const,
+    consentVersion: CONSENT_VERSION,
+    action: (subject.choice === "granted" ? "GIVEN" : "WITHDRAWN") as
+      | "GIVEN"
+      | "WITHDRAWN",
+    actor: "SUBJECT",
+    metadata: {
+      recordedVia: "analytics-consent-api",
     },
   };
 }

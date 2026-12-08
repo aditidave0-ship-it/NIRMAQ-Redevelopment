@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import express, { type ErrorRequestHandler } from "express";
 import cookieParser from "cookie-parser";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   engine,
   db,
@@ -11,8 +12,11 @@ import {
   organizations,
   organizationMembers,
   authSessions,
+  authTokens,
+  auditLogs,
   enquiries,
   privacyRequests,
+  privacyRequestEvents,
   privacyConsentEvents,
   userAttestations,
 } from "./database";
@@ -350,9 +354,27 @@ try {
     404,
   );
   checks++;
+  // Prompt J Run 4, fix-9 residual: the ?token= query fallback is GONE.
+  // A status token in the query is ignored, never read — even a VALID
+  // token in the query answers 401, exactly like a missing token. The
+  // header form is the only way in.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${reference}/status?token=${verified.statusToken}`,
+        "GET",
+      )
+    ).status,
+    401,
+  );
+  checks++;
+  // The header form works — and the token it returns is fresh (rotation).
   const status = await request(
-    `/privacy/requests/${reference}/status?token=${verified.statusToken}`,
+    `/privacy/requests/${reference}/status`,
     "GET",
+    "",
+    undefined,
+    { "x-privacy-status-token": verified.statusToken },
   );
   assert.equal(status.status, 200);
   checks++;
@@ -588,10 +610,26 @@ try {
     401,
   );
   checks++;
-  // The deprecated ?token= form still works — and rotates too.
+  // Prompt J Run 4, fix-9 residual: the ?token= form is GONE. A valid
+  // token in the query answers 401 — and the token is NOT consumed by
+  // the refused read: the same token still works in the header, and
+  // rotates there.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${b7Verified.reference}/status?token=${b7Token2}`,
+        "GET",
+      )
+    ).status,
+    401,
+  );
+  checks++;
   const b7Status2 = await request(
-    `/privacy/requests/${b7Verified.reference}/status?token=${b7Token2}`,
+    `/privacy/requests/${b7Verified.reference}/status`,
     "GET",
+    "",
+    undefined,
+    { "x-privacy-status-token": b7Token2 },
   );
   assert.equal(b7Status2.status, 200);
   checks++;
@@ -601,8 +639,11 @@ try {
   assert.equal(
     (
       await request(
-        `/privacy/requests/${b7Verified.reference}/status?token=${b7Token2}`,
+        `/privacy/requests/${b7Verified.reference}/status`,
         "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": b7Token2 },
       )
     ).status,
     401,
@@ -795,6 +836,544 @@ try {
   assert.equal(b7VerifiedEvent.metadata.requestedBy, admin.user.id);
   checks++;
   assert.equal(b7VerifiedEvent.metadata.confirmedBy, admin2.user.id);
+  checks++;
+
+  // --- Prompt J Run 4 (N4): status-token re-issue -------------------------
+  // Every status read rotates the bearer, and a verified requester who
+  // lost the rotated token had no way back. The re-issue endpoint emails
+  // a fresh verification link (same #verify= fragment form, never a query
+  // string); verifying with it issues a fresh status token. The endpoint
+  // is neutral 202 whether or not the reference exists.
+  const n4Email = "n4-requester@example.invalid";
+  assert.equal(
+    (
+      await request("/privacy/requests", "POST", "", {
+        email: n4Email,
+        type: "ACCESS",
+        details: "TEST ONLY N4 re-issue",
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  const n4First = privacyVerificationToken(n4Email);
+  const n4Verify = await request(
+    `/privacy/requests/${n4First.reference}/verify`,
+    "POST",
+    "",
+    { token: n4First.token },
+  );
+  assert.equal(n4Verify.status, 200);
+  checks++;
+  const n4Token1 = ((await n4Verify.json()) as any).statusToken;
+  // One header read rotates the token to n4Token2 — which is then "lost".
+  const n4Status1 = await request(
+    `/privacy/requests/${n4First.reference}/status`,
+    "GET",
+    "",
+    undefined,
+    { "x-privacy-status-token": n4Token1 },
+  );
+  assert.equal(n4Status1.status, 200);
+  checks++;
+  const n4Token2 = ((await n4Status1.json()) as any).statusToken;
+  assert.notEqual(n4Token2, n4Token1);
+  checks++;
+  // Re-issue is neutral: the real reference and an unknown one answer
+  // exactly alike (202), so the endpoint cannot probe for references.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${n4First.reference}/status/reissue`,
+        "POST",
+        "",
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        "/privacy/requests/PRV-0000-UNKNOWN123/status/reissue",
+        "POST",
+        "",
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  // The fresh verification link re-issues the status token: verifying
+  // with it answers like a normal verify, with a fresh status token,
+  // and the history shows STATUS_TOKEN_REISSUED — the request itself
+  // stays SUBMITTED.
+  const n4Fresh = privacyVerificationToken(n4Email);
+  assert.equal(n4Fresh.reference, n4First.reference);
+  checks++;
+  const n4Reverify = await request(
+    `/privacy/requests/${n4Fresh.reference}/verify`,
+    "POST",
+    "",
+    { token: n4Fresh.token },
+  );
+  assert.equal(n4Reverify.status, 200);
+  checks++;
+  const n4Reverified = (await n4Reverify.json()) as any;
+  assert.equal(n4Reverified.status, "SUBMITTED");
+  checks++;
+  assert.equal(typeof n4Reverified.statusToken, "string");
+  checks++;
+  assert.notEqual(n4Reverified.statusToken, n4Token2);
+  checks++;
+  assert.ok(
+    n4Reverified.history.some(
+      (event: any) => event.action === "STATUS_TOKEN_REISSUED",
+    ),
+  );
+  checks++;
+  // The re-issued token works; the lost one is dead.
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${n4First.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": n4Reverified.statusToken },
+      )
+    ).status,
+    200,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/privacy/requests/${n4First.reference}/status`,
+        "GET",
+        "",
+        undefined,
+        { "x-privacy-status-token": n4Token2 },
+      )
+    ).status,
+    401,
+  );
+  checks++;
+
+  // --- Prompt J Run 4, boundary-(c): dual-control request expiry --------
+  // A VERIFY_REQUESTED event older than 72h is stale: a different admin
+  // cannot confirm it any more, the requester must ask again — and the
+  // expiry itself is on the trail. A fresh request still confirms.
+  const ttlEmail = "run4-dual-ttl@example.invalid";
+  assert.equal(
+    (
+      await request("/privacy/requests", "POST", "", {
+        email: ttlEmail,
+        type: "ACCESS",
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  const [ttlRow] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.email, ttlEmail));
+  assert.equal(ttlRow.status, "IDENTITY_PENDING");
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/admin/privacy-requests/${ttlRow.id}/verify`,
+        "POST",
+        admin.cookie,
+        { note: "TEST ONLY stale dual-control request" },
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
+  await db
+    .update(privacyRequestEvents)
+    .set({ createdAt: fourDaysAgo })
+    .where(
+      and(
+        eq(privacyRequestEvents.requestId, ttlRow.id),
+        eq(privacyRequestEvents.action, "VERIFY_REQUESTED"),
+      ),
+    );
+  const ttlExpired = await request(
+    `/admin/privacy-requests/${ttlRow.id}/verify`,
+    "POST",
+    admin2.cookie,
+    { note: "TEST ONLY stale confirm", confirm: true },
+  );
+  assert.equal(ttlExpired.status, 410);
+  checks++;
+  assert.equal(
+    ((await ttlExpired.json()) as any).code,
+    "VERIFY_REQUEST_EXPIRED",
+  );
+  checks++;
+  const [ttlStillPending] = await db
+    .select()
+    .from(privacyRequests)
+    .where(eq(privacyRequests.id, ttlRow.id));
+  assert.equal(ttlStillPending.status, "IDENTITY_PENDING");
+  checks++;
+  const ttlDetail = await request(
+    `/admin/privacy-requests/${ttlRow.id}`,
+    "GET",
+    admin.cookie,
+  );
+  assert.equal(ttlDetail.status, 200);
+  checks++;
+  assert.ok(
+    ((await ttlDetail.json()) as any).history.some(
+      (event: any) => event.action === "VERIFY_REQUEST_EXPIRED",
+    ),
+  );
+  checks++;
+  // Re-request, then confirm: the fresh request confirms normally.
+  assert.equal(
+    (
+      await request(
+        `/admin/privacy-requests/${ttlRow.id}/verify`,
+        "POST",
+        admin.cookie,
+        { note: "TEST ONLY fresh dual-control request" },
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  const ttlConfirmed = await request(
+    `/admin/privacy-requests/${ttlRow.id}/verify`,
+    "POST",
+    admin2.cookie,
+    { note: "TEST ONLY fresh confirm", confirm: true },
+  );
+  assert.equal(ttlConfirmed.status, 200);
+  checks++;
+  assert.equal(((await ttlConfirmed.json()) as any).status, "SUBMITTED");
+  checks++;
+
+  // --- Prompt J Run 4 (H3-1): server-side analytics consent -------------
+  // GA4 consent had no withdrawal path — localStorage only, no server
+  // record, privacy page silent. Anonymous visitors are recorded in
+  // audit_logs keyed by their browser visitor id; signed-in visitors in
+  // the consent ledger (ACCOUNT + ANALYTICS), which the existing
+  // withdrawal API then covers.
+  const visitorId = randomUUID();
+  const noChoice = await request(
+    `/privacy/consent/analytics?visitorId=${visitorId}`,
+    "GET",
+  );
+  assert.equal(noChoice.status, 200);
+  checks++;
+  assert.equal(((await noChoice.json()) as any).choice, null);
+  checks++;
+  const grant = await request("/privacy/consent/analytics", "POST", "", {
+    visitorId,
+    choice: "granted",
+  });
+  assert.equal(grant.status, 201);
+  checks++;
+  assert.equal(((await grant.json()) as any).source, "server");
+  checks++;
+  const granted = await request(
+    `/privacy/consent/analytics?visitorId=${visitorId}`,
+    "GET",
+  );
+  assert.equal(((await granted.json()) as any).choice, "granted");
+  checks++;
+  // Withdrawal (denied) overwrites the grant server-side; a bad visitor
+  // id is a 400.
+  const denied = await request("/privacy/consent/analytics", "POST", "", {
+    visitorId,
+    choice: "denied",
+  });
+  assert.equal(denied.status, 201);
+  checks++;
+  const deniedRead = await request(
+    `/privacy/consent/analytics?visitorId=${visitorId}`,
+    "GET",
+  );
+  assert.equal(((await deniedRead.json()) as any).choice, "denied");
+  checks++;
+  assert.equal(
+    (
+      await request(
+        "/privacy/consent/analytics?visitorId=not-a-uuid",
+        "GET",
+      )
+    ).status,
+    400,
+  );
+  checks++;
+  // Signed-in: the ledger is the record, and withdrawing it through the
+  // existing consent API flips the server-side choice to denied.
+  const ledgerVisitor = randomUUID();
+  const ledgerGrant = await request(
+    "/privacy/consent/analytics",
+    "POST",
+    society.cookie,
+    { visitorId: ledgerVisitor, choice: "granted" },
+  );
+  assert.equal(ledgerGrant.status, 201);
+  checks++;
+  assert.equal(((await ledgerGrant.json()) as any).source, "ledger");
+  checks++;
+  const ledgerRead = await request(
+    `/privacy/consent/analytics?visitorId=${ledgerVisitor}`,
+    "GET",
+    society.cookie,
+  );
+  const ledgerBody = (await ledgerRead.json()) as any;
+  assert.equal(ledgerBody.choice, "granted");
+  checks++;
+  assert.equal(ledgerBody.source, "ledger");
+  checks++;
+  const ledgerWithdraw = await request(
+    "/privacy/consent/withdraw",
+    "POST",
+    society.cookie,
+    {
+      subjectType: "ACCOUNT",
+      subjectId: society.user.id,
+      purpose: "ANALYTICS",
+    },
+  );
+  assert.equal(ledgerWithdraw.status, 201);
+  checks++;
+  const afterWithdraw = await request(
+    `/privacy/consent/analytics?visitorId=${ledgerVisitor}`,
+    "GET",
+    society.cookie,
+  );
+  assert.equal(((await afterWithdraw.json()) as any).choice, "denied");
+  checks++;
+
+  // --- Prompt J Run 4 (N1): pre-registration squat — reclaim -----------
+  // Register used to create the full account graph before email proof,
+  // with no expiry and no self-recovery: whoever registered first with
+  // a victim's email squatted it. Re-registering an UNVERIFIED email now
+  // reclaims it — same neutral 202, fresh code to the inbox, old account
+  // gone — and forgot-password sends a re-verification code instead of
+  // a reset link for an unverified account.
+  const registrationTestToken = {
+    "x-renova-registration-test": "TEST-ONLY-local-registration",
+  };
+  const squatEmail = "n1-squat@example.invalid";
+  const squatRegister = await request(
+    "/auth/register",
+    "POST",
+    "",
+    {
+      email: squatEmail,
+      password: "squat-password-test",
+      displayName: "TEST ONLY squatter",
+      participantType: "PMC",
+      organizationName: "TEST ONLY n1",
+      ageAttestation: true,
+    },
+    registrationTestToken,
+  );
+  assert.equal(squatRegister.status, 202);
+  checks++;
+  const [squattedUser] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, squatEmail));
+  assert.ok(squattedUser && squattedUser.emailVerifiedAt === null);
+  checks++;
+  const reclaimRegister = await request(
+    "/auth/register",
+    "POST",
+    "",
+    {
+      email: squatEmail,
+      password: "victim-password-test",
+      displayName: "TEST ONLY victim",
+      participantType: "PMC",
+      organizationName: "TEST ONLY n1",
+      ageAttestation: true,
+    },
+    registrationTestToken,
+  );
+  assert.equal(reclaimRegister.status, 202);
+  checks++;
+  const [reclaimedUser] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, squatEmail));
+  assert.ok(reclaimedUser);
+  checks++;
+  assert.notEqual(reclaimedUser.id, squattedUser.id);
+  checks++;
+  assert.equal(
+    (
+      await db
+        .select()
+        .from(users)
+        .where(eq(users.id, squattedUser.id))
+    ).length,
+    0,
+    "the squatted unverified account is gone",
+  );
+  checks++;
+  const reclaimAudit = await db
+    .select()
+    .from(auditLogs)
+    .where(eq(auditLogs.action, "AUTH_UNVERIFIED_REGISTRATION_RECLAIMED"));
+  assert.ok(
+    reclaimAudit.some((row) => row.entityId === squattedUser.id),
+    "the reclaim is audited against the squatted account",
+  );
+  checks++;
+  // Only the inbox owner can verify the fresh code; the squatter's
+  // password died with the old account.
+  assert.equal(
+    (
+      await request("/auth/verify-email", "POST", "", {
+        email: squatEmail,
+        otp: emailOtp(squatEmail),
+      })
+    ).status,
+    200,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request("/auth/login", "POST", "", {
+        email: squatEmail,
+        password: "victim-password-test",
+      })
+    ).status,
+    200,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request("/auth/login", "POST", "", {
+        email: squatEmail,
+        password: "squat-password-test",
+      })
+    ).status,
+    401,
+  );
+  checks++;
+  // Forgot-password for an unverified account: 202, and a fresh
+  // re-verification code is emailed (not a reset link). The resend has
+  // a 60s cooldown, so the registration token is aged past it first.
+  const fpEmail = "n1-forgot@example.invalid";
+  assert.equal(
+    (
+      await request(
+        "/auth/register",
+        "POST",
+        "",
+        {
+          email: fpEmail,
+          password: "fp-password-test",
+          displayName: "TEST ONLY fp",
+          participantType: "PMC",
+          organizationName: "TEST ONLY n1",
+          ageAttestation: true,
+        },
+        registrationTestToken,
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  const [fpUser] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, fpEmail));
+  await db
+    .update(authTokens)
+    .set({ createdAt: new Date(Date.now() - 2 * 60 * 1000) })
+    .where(eq(authTokens.userId, fpUser.id));
+  const otpEmailCount = () =>
+    sent.filter(
+      (row) =>
+        row.to.includes(fpEmail) && /verification code is \d{6}/.test(row.text),
+    ).length;
+  const otpBefore = otpEmailCount();
+  assert.equal(
+    (await request("/auth/forgot-password", "POST", "", { email: fpEmail }))
+      .status,
+    202,
+  );
+  checks++;
+  assert.equal(
+    otpEmailCount(),
+    otpBefore + 1,
+    "forgot-password sends a re-verification code for an unverified account",
+  );
+  checks++;
+  assert.equal(
+    (
+      await request("/auth/verify-email", "POST", "", {
+        email: fpEmail,
+        otp: emailOtp(fpEmail),
+      })
+    ).status,
+    200,
+  );
+  checks++;
+
+  // --- Prompt J Run 4 (N2): wrong OTP guesses no longer burn the code ---
+  // Five wrong guesses used to kill the live code in the victim's inbox.
+  // Guessing is now bounded by the VERIFY_EMAIL rate limiters only — the
+  // correct code still verifies after five wrong guesses.
+  const n2Email = "n2-otp@example.invalid";
+  assert.equal(
+    (
+      await request(
+        "/auth/register",
+        "POST",
+        "",
+        {
+          email: n2Email,
+          password: "n2-password-test",
+          displayName: "TEST ONLY n2",
+          participantType: "PMC",
+          organizationName: "TEST ONLY n2",
+          ageAttestation: true,
+        },
+        registrationTestToken,
+      )
+    ).status,
+    202,
+  );
+  checks++;
+  const liveOtp = emailOtp(n2Email);
+  const wrongOtp = liveOtp === "000000" ? "000001" : "000000";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal(
+      (
+        await request("/auth/verify-email", "POST", "", {
+          email: n2Email,
+          otp: wrongOtp,
+        })
+      ).status,
+      400,
+      `wrong OTP guess ${attempt + 1} of 5`,
+    );
+    checks++;
+  }
+  assert.equal(
+    (
+      await request("/auth/verify-email", "POST", "", {
+        email: n2Email,
+        otp: liveOtp,
+      })
+    ).status,
+    200,
+    "the live code still verifies after five wrong guesses",
+  );
   checks++;
 
   // --- Holds block fulfilment ---------------------------------------------
@@ -1405,11 +1984,18 @@ try {
   const policies = await request("/admin/retention/policies", "GET", admin.cookie);
   assert.equal(policies.status, 200);
   checks++;
+  const policiesBody = (await policies.json()) as any;
   assert.ok(
-    ((await policies.json()) as any).policies.some(
+    policiesBody.policies.some(
       (row: any) =>
         row.dataCategory === "PRIVACY_REQUEST" && row.retentionDays === 30,
     ),
+  );
+  checks++;
+  // Prompt J Run 4, B8 residual: the last uncapped list endpoint is now
+  // capped at 100 — no list endpoint returns an unbounded payload.
+  assert.ok(
+    Array.isArray(policiesBody.policies) && policiesBody.policies.length <= 100,
   );
   checks++;
   const dryRun = await request("/admin/retention/dry-run", "GET", admin.cookie);

@@ -174,6 +174,24 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// Prompt J Run 4 follow-up (H3-4): cookie-parser with no secret parses a
+// `j:{...}` cookie into a JavaScript OBJECT, not a string — and
+// hashToken's crypto update() throws TypeError for a non-string. That
+// made readSession/clearSession/listUserSessions throw, so logout 500d
+// leaving the session and the cookie alive, and authenticated requests
+// 500d instead of 401. There is NO bypass here (the throw happens before
+// any DB lookup — Run 3's rejected cookie-parser-json-cookie-bypass
+// stands rejected); this is availability/logout only. A non-string
+// session cookie is therefore treated as absent: the session is not
+// found, the cookie is still cleared on logout, and the session list
+// simply has no "current" row. Signing cookies (cookieParser(secret))
+// would also stop a tossed unsigned cookie being parsed at all — a
+// later hardening step, not this fix.
+function sessionCookieToken(request: Request): string | null {
+  const rawToken = request.cookies?.[SESSION_COOKIE];
+  return typeof rawToken === "string" ? rawToken : null;
+}
+
 export async function createSession(
   database: AppDb,
   userId: string,
@@ -255,7 +273,11 @@ export async function listUserSessions(
     .from(authSessions)
     .where(eq(authSessions.userId, userId))
     .orderBy(authSessions.createdAt);
-  const currentHash = currentRawToken ? hashToken(currentRawToken) : null;
+  // H3-4: a JSON cookie (j:{...}) arrives here as an object, not a
+  // string — hashing it would throw. A non-string token simply has no
+  // "current" row.
+  const currentHash =
+    typeof currentRawToken === "string" ? hashToken(currentRawToken) : null;
   return rows.map((row) => ({
     id: row.id,
     createdAt: row.createdAt,
@@ -268,7 +290,10 @@ export async function clearSession(
   request: Request,
   response: Response,
 ): Promise<void> {
-  const rawToken = request.cookies?.[SESSION_COOKIE];
+  // H3-4: a JSON cookie is not a string — there is no session row to
+  // delete for it, but the cookie itself must still be cleared, so logout
+  // succeeds instead of 500ing with the session and cookie alive.
+  const rawToken = sessionCookieToken(request);
   if (rawToken) {
     const database = requireDb();
     await database
@@ -286,7 +311,9 @@ export async function clearSession(
 export async function readSession(
   request: Request,
 ): Promise<AuthContext | null> {
-  const rawToken = request.cookies?.[SESSION_COOKIE];
+  // H3-4: a JSON cookie is not a string — treat it as no session (401
+  // downstream), never throw.
+  const rawToken = sessionCookieToken(request);
   if (!rawToken) return null;
   const database = requireDb();
   const rows = await database
