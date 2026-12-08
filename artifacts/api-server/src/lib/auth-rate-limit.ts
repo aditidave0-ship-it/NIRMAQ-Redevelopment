@@ -24,6 +24,19 @@ export type AuthRateLimitAction =
   | "FEASIBILITY_CREATE"
   | "FEASIBILITY_DOCUMENT"
   | "RESET_PASSWORD"
+  // Prompt J Run 4 follow-up (N3) — opportunity creation, mirroring
+  // FEASIBILITY_CREATE: 5/day per society, 50/day per IP (10x). The rate
+  // bounds creations per day; the total is bounded by the open-opportunity
+  // cap (5 open per society, MAX_OPEN_OPPORTUNITIES_PER_SOCIETY in
+  // lib/opportunity-policy.ts, enforced in routes/opportunities.ts).
+  | "OPPORTUNITY_CREATE"
+  // Prompt J Run 4 follow-up (H3-1) — analytics consent writes (grant /
+  // withdraw) from anonymous visitors: 20/hr per IP. The choice is a
+  // low-value write, but an open endpoint that appends rows still needs
+  // a bound; 20/hr is far above any legitimate visitor changing their
+  // mind. Authenticated users share the same bucket (the route is public
+  // and the visitor id is the subject, not the account).
+  | "ANALYTICS_CONSENT"
   // Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
   // Counted the same way as LOGIN (failures only, see recordAuthFailure):
   // a stolen session must not be usable to brute-force the current
@@ -103,6 +116,15 @@ export const AUTH_RATE_LIMIT_POLICIES: Record<
   FEASIBILITY_CREATE: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
   FEASIBILITY_DOCUMENT: { limit: 20, windowMs: 24 * 60 * 60 * 1000 },
   RESET_PASSWORD: { limit: 5, windowMs: 60 * 60 * 1000 },
+  // Prompt J Run 4 (N3) — opportunity creation mirrors FEASIBILITY_CREATE
+  // exactly (5/day per society, 50/day per IP): a society posts an
+  // opportunity once per redevelopment cycle, so 5 a day is far above any
+  // legitimate need. The rate bounds creations per day; the open cap in
+  // routes/opportunities.ts bounds the total.
+  OPPORTUNITY_CREATE: { limit: 5, windowMs: 24 * 60 * 60 * 1000 },
+  // Prompt J Run 4 (H3-1) — analytics consent writes from anonymous
+  // visitors: 20/hr per IP (see the action comment above).
+  ANALYTICS_CONSENT: { limit: 20, windowMs: 60 * 60 * 1000 },
   // Prompt J Run 2 follow-up, Task 8 (B4) — same budget as LOGIN: a
   // logged-in password change is a credential check, and the per-account
   // bucket (10 failures / 15 min) is what stops a stolen session being

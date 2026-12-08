@@ -369,11 +369,15 @@ export function SocietyFeasibility() {
     setError("");
     try {
       const response = await fetch(
-        `/api/feasibility/${active.id}/documents?fileName=${encodeURIComponent(file.name)}&category=${encodeURIComponent(category)}`,
+        `/api/feasibility/${active.id}/documents`,
         {
           method: "POST",
           credentials: "same-origin",
-          headers: { "content-type": file.type },
+          headers: {
+            "content-type": file.type,
+            "x-feasibility-filename": encodeURIComponent(file.name),
+            "x-feasibility-category": encodeURIComponent(category),
+          },
           body: file,
         },
       );

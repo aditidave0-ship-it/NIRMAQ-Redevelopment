@@ -17,7 +17,6 @@ import {
 } from "../lib/session";
 import { writeAuditLog, writeAuditLogBestEffort } from "../lib/audit";
 import {
-  EMAIL_OTP_MAX_ATTEMPTS,
   emailOtpForLiveToken,
   ensureEmailOtpConfigured,
   hashAuthToken,
@@ -246,8 +245,11 @@ function rejectCrossSiteRequest(
 // response, identical for a new email and an already-registered one.
 // Returning 409 for an existing email vs 202 for a new one let anyone
 // validate email lists. The caller supplied the email, so echoing it
-// leaks nothing; no account is created and no email is sent for an
-// existing address.
+// leaks nothing. For a VERIFIED existing address no account is created
+// and no email is sent. For an UNVERIFIED existing address (Prompt J
+// Run 4, N1) the response is the same — but the registration is reclaimed
+// below, and a real verification code IS sent to that inbox, so the
+// inbox owner can claim the account (see the register handler).
 function neutralRegistrationResponse(email: string) {
   return {
     message: "Enter the six-digit code sent to your email",
@@ -397,7 +399,7 @@ async function rateLimitResetPassword(
 
 // Prompt J Run 2 follow-up, Task 7 (B1) — resend re-sends the EXISTING
 // live code instead of rotating it, and rotates only when no live code
-// exists (expired, used, or attempt-exhausted). The old shape deleted the
+// exists (expired or used). The old shape deleted the
 // live token on every resend, so the code already in the user's inbox went
 // stale — and every resend also reset the token's failed-attempt counter,
 // giving an attacker a fresh guessing budget. Reuse keeps one live code:
@@ -566,22 +568,58 @@ router.post("/auth/register", async (request, response, next) => {
     if (rejectCrossSiteRequest(request, response)) return;
     ensureEmailDeliveryConfigured();
     const brand = getEmailBrand();
-    const userId = randomUUID();
-    const verification = issueEmailOtp(userId);
     const input = registrationSchema.parse(request.body);
     const identity = registrationIdentity(input.participantType);
     const database = getDb();
     await rateLimitAuthRequest(database, request, input.email, "REGISTER");
+    // Prompt J Run 4 (N1) — pre-registration squat. Register used to
+    // create the full account graph before email proof, with no expiry
+    // and no self-recovery: anyone who registered first with a victim's
+    // email squatted it (the victim's re-register returned 409 twice,
+    // and forgot-password only served active+verified accounts). The
+    // squat is now unusable and recoverable, three ways:
+    //   1. RECLAIM (here): re-registering with an UNVERIFIED email
+    //      deletes the pending account graph and creates a fresh one
+    //      from the new submission, in the same transaction — and a real
+    //      verification code is sent to that inbox. Only the inbox owner
+    //      can verify it, so the squatter loses nothing they could use
+    //      and the victim gets their account. A VERIFIED email still
+    //      gets the neutral 202 with no email (no enumeration).
+    //   2. EXPIRY: unverified accounts older than 72h are pruned by the
+    //      daily scheduled prune (see lib/rate-limit-prune.ts).
+    //   3. FORGOT-PASSWORD: an unverified account gets a re-verification
+    //      code instead of a reset link (see below).
+    // Full deferral (no user/org rows until email proof) would need a
+    // pending-signup table — a new migration — which this follow-up
+    // deliberately does not add (Phase B migration baseline); the three
+    // measures above close the denial without one.
     const existing = await database
-      .select({ id: users.id })
+      .select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
       .where(eq(users.email, input.email))
       .limit(1);
-    if (existing.length)
-      // No account is created and no email is sent: the caller gets the
-      // same 202 as a new registration, so existence is not revealed.
+    const squatted =
+      existing[0] && existing[0].emailVerifiedAt === null
+        ? existing[0]
+        : null;
+    if (existing.length && !squatted)
+      // Verified address: no account is created and no email is sent —
+      // the caller gets the same 202 as a new registration, so existence
+      // is not revealed.
       return response.status(202).json(neutralRegistrationResponse(input.email));
+    const userId = randomUUID();
+    const verification = issueEmailOtp(userId);
     const result = await database.transaction(async (tx) => {
+      if (squatted) {
+        // Delete the pending graph first: the user row, and the
+        // organisation / membership / society-or-professional profile /
+        // verification token / attestation rows cascade from it (the
+        // audit row for the original registration survives with a null
+        // actor). An unverified user cannot have created anything else
+        // — login requires isActive + emailVerifiedAt — so no
+        // restrict reference can block this delete.
+        await tx.delete(users).where(eq(users.id, squatted.id));
+      }
       const [user] = await tx
         .insert(users)
         .values({
@@ -636,6 +674,19 @@ router.post("/auth/register", async (request, response, next) => {
       });
       // Prompt J Run 3 (audit trail) — the registration and its audit row
       // commit together, so a created account is never unattributed.
+      // Prompt J Run 4 (N1): when this registration reclaimed a squatted
+      // unverified account, that deletion is audited too, in the same
+      // transaction — the squatted user id is the entity, the new user
+      // is the actor.
+      if (squatted) {
+        await writeAuditLog(tx, {
+          actorUserId: user.id,
+          action: "AUTH_UNVERIFIED_REGISTRATION_RECLAIMED",
+          entityType: "USER",
+          entityId: squatted.id,
+          metadata: { reason: "unverified-registration-reclaimed" },
+        });
+      }
       await writeAuditLog(tx, {
         actorUserId: user.id,
         action: "AUTH_REGISTER",
@@ -725,7 +776,6 @@ router.post("/auth/verify-email", async (request, response, next) => {
             eq(authTokens.id, record.id),
             isNull(authTokens.usedAt),
             gt(authTokens.expiresAt, now),
-            lt(authTokens.failedAttempts, EMAIL_OTP_MAX_ATTEMPTS),
           ),
         )
         .returning({ id: authTokens.id });
@@ -865,42 +915,68 @@ router.post("/auth/forgot-password", async (request, response, next) => {
       "FORGOT_PASSWORD",
     );
     const [user] = await database
-      .select({ id: users.id, email: users.email })
+      .select({
+        id: users.id,
+        email: users.email,
+        isActive: users.isActive,
+        emailVerifiedAt: users.emailVerifiedAt,
+      })
       .from(users)
-      .where(
-        and(
-          eq(users.email, input.email),
-          eq(users.isActive, true),
-          gt(users.emailVerifiedAt, new Date(0)),
-        ),
-      )
+      .where(eq(users.email, input.email))
       .limit(1);
     if (user) {
-      const token = await replaceAuthToken(
-        database,
-        user.id,
-        "PASSWORD_RESET",
-        60_000,
-      );
-      if (token) {
-        try {
-          await getEmailProvider(brand).send({
-            to: user.email,
-            ...passwordResetEmail(brand, token),
-          });
-        } catch {
-          // Delivery failure must not distinguish an eligible account from an
-          // unknown email. Persisted cooldown/expiry still govern later retries.
-          logger.warn(
-            { statusCode: 503 },
-            "Password reset email was not accepted",
-          );
+      if (!user.isActive || !user.emailVerifiedAt) {
+        // Prompt J Run 4 (N1): an unverified account cannot use a
+        // password reset — the account is not active, and the victim of
+        // a pre-registration squat could not self-recover this way at
+        // all. They get a re-verification code instead, so they can
+        // claim the account from their inbox (the same code
+        // resend-verification sends). The response stays the same
+        // neutral 202 either way, so this branch reveals nothing.
+        ensureEmailOtpConfigured();
+        const otp = await resendVerificationOtp(database, user.id, 60_000);
+        if (otp) {
+          try {
+            await getEmailProvider(brand).send({
+              to: user.email,
+              ...verificationEmail(brand, otp),
+            });
+          } catch {
+            // Delivery failure must not distinguish an eligible account
+            // from an unknown email.
+            logger.warn(
+              { statusCode: 503 },
+              "Re-verification email was not accepted",
+            );
+          }
+        }
+      } else {
+        const token = await replaceAuthToken(
+          database,
+          user.id,
+          "PASSWORD_RESET",
+          60_000,
+        );
+        if (token) {
+          try {
+            await getEmailProvider(brand).send({
+              to: user.email,
+              ...passwordResetEmail(brand, token),
+            });
+          } catch {
+            // Delivery failure must not distinguish an eligible account from an
+            // unknown email. Persisted cooldown/expiry still govern later retries.
+            logger.warn(
+              { statusCode: 503 },
+              "Password reset email was not accepted",
+            );
+          }
         }
       }
     }
     return response.status(202).json({
       message:
-        "If an eligible account exists, you will receive a password reset email",
+        "If an eligible account exists, you will receive an email with next steps",
     });
   } catch (error) {
     return next(error);

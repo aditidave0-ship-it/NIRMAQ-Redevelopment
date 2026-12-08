@@ -544,6 +544,12 @@ export async function testAuthDelivery(origin: string): Promise<number> {
       [400, 400, 400, 400, 400, 400],
     );
     checks++;
+    // Prompt J Run 4 (N2): wrong OTP guesses no longer burn the live
+    // code. The counter still increments on every wrong guess (audit
+    // visibility) — it simply no longer gates usability, so six wrong
+    // guesses leave failedAttempts at 6 and the correct code still
+    // verifies. Guessing is bounded by the VERIFY_EMAIL rate limiters,
+    // not by this counter.
     assert.equal(
       (
         await db
@@ -551,7 +557,7 @@ export async function testAuthDelivery(origin: string): Promise<number> {
           .from(authTokens)
           .where(eq(authTokens.userId, attemptUser.id))
       )[0].failedAttempts,
-      5,
+      6,
     );
     checks++;
     assert.equal(
@@ -561,7 +567,8 @@ export async function testAuthDelivery(origin: string): Promise<number> {
           otp: issued.otp,
         })
       ).status,
-      400,
+      200,
+      "the live code still verifies after six wrong guesses",
     );
     checks++;
     await db.delete(authTokens).where(eq(authTokens.userId, attemptUser.id));

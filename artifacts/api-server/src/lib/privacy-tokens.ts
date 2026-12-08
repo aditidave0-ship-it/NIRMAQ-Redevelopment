@@ -24,6 +24,13 @@ export const PRIVACY_VERIFICATION_MAX_ATTEMPTS = 5;
 // progress (they are emailed on every status change) and bounds the window
 // a leaked bearer token stays useful.
 export const PRIVACY_STATUS_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Prompt J Run 4, boundary-(c): a dual-control verification request
+// (VERIFY_REQUESTED) lives 72h. After that the requesting admin must
+// re-request: a stale request — made days or weeks ago, perhaps for a
+// reason that no longer holds — must not stay confirmable by a different
+// admin indefinitely. The confirm step rejects an older pending request
+// with 410 VERIFY_REQUEST_EXPIRED.
+export const PRIVACY_VERIFY_REQUEST_TTL_MS = 72 * 60 * 60 * 1000;
 // Failed status-token reads allowed per token before the rate limiter
 // refuses with 429 (mirrored in AUTH_RATE_LIMIT_POLICIES.PRIVACY_STATUS).
 export const PRIVACY_STATUS_MAX_ATTEMPTS = 10;

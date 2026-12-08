@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  fetchServerAnalyticsConsent,
   getAnalyticsConsent,
   setAnalyticsConsent,
 } from "../lib/analytics";
@@ -11,6 +12,13 @@ import {
  * Declining stores "denied" and nothing is ever loaded. No choice stored
  * means no analytics: default is deny.
  *
+ * Prompt J Run 4 (H3-1): the banner is re-openable and server-aware. On
+ * mount it fetches the server-side choice and adopts it when present — a
+ * withdrawal recorded on another device or after localStorage was cleared
+ * still holds. The privacy page re-opens the banner by dispatching a
+ * "nirmaq:reopen-analytics-consent" window event (see PrivacyPages.tsx),
+ * so a visitor who already chose can change their mind at any time.
+ *
  * Styling note: no reusable banner class exists in the experience CSS (the
  * only banner class, .experience-demo-banner, is a yellow demo-data warning
  * and would mislead here), so this banner uses the locked design tokens
@@ -21,7 +29,31 @@ export function AnalyticsConsentBanner() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    setVisible(getAnalyticsConsent() === null);
+    let cancelled = false;
+    // Server choice wins: adopt it locally, then hide the banner.
+    void fetchServerAnalyticsConsent().then((serverChoice) => {
+      if (cancelled) return;
+      if (serverChoice !== null) {
+        try {
+          window.localStorage.setItem(
+            "nirmaq-analytics-consent",
+            serverChoice,
+          );
+        } catch {
+          // Storage unavailable: the banner still hides — the server
+          // record holds the choice, and initAnalytics() re-checks it.
+        }
+        setVisible(false);
+      } else {
+        setVisible(getAnalyticsConsent() === null);
+      }
+    });
+    const reopen = () => setVisible(true);
+    window.addEventListener("nirmaq:reopen-analytics-consent", reopen);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("nirmaq:reopen-analytics-consent", reopen);
+    };
   }, []);
 
   if (!visible) return null;

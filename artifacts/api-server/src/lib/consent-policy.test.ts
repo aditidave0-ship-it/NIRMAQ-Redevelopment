@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CONSENT_VERSION,
+  analyticsConsentEvent,
   assertConsentPurpose,
   consentEventForEnquiry,
   consentWithdrawalEvent,
@@ -71,4 +72,37 @@ test("an enquiry consent event records who, what and which version", () => {
     actor: "SUBJECT",
     metadata: { source: "WEBSITE", reference: "REQ-2026-ABCDEF1234" },
   });
+});
+
+// Prompt J Run 4 (H3-1): analytics is a real consent purpose with a
+// withdrawal path. An analytics consent event is a ledger row with the
+// same shape as any other consent event — purpose ANALYTICS, action
+// GIVEN or WITHDRAWN — so the ledger proves the choice either way.
+test("an analytics consent event records the choice and its version", () => {
+  const granted = analyticsConsentEvent({
+    subjectType: "ACCOUNT",
+    subjectId: "00000000-0000-0000-0000-000000000003",
+    email: "member@example.invalid",
+    choice: "granted",
+  });
+  assert.equal(granted.purpose, "ANALYTICS");
+  assert.equal(granted.action, "GIVEN");
+  assert.equal(granted.consentVersion, CONSENT_VERSION);
+  assert.equal(granted.actor, "SUBJECT");
+  const withdrawn = analyticsConsentEvent({
+    subjectType: "ACCOUNT",
+    subjectId: "00000000-0000-0000-0000-000000000003",
+    email: "member@example.invalid",
+    choice: "denied",
+  });
+  assert.equal(withdrawn.purpose, "ANALYTICS");
+  assert.equal(withdrawn.action, "WITHDRAWN");
+});
+
+test("an analytics purpose is a valid purpose, not a marketing one", () => {
+  assertConsentPurpose("ANALYTICS");
+  assert.throws(
+    () => assertConsentPurpose("ANALYTICS_TRACKING"),
+    (error: { status?: number }) => error.status === 400,
+  );
 });

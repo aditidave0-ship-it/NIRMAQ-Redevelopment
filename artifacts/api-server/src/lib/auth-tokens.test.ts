@@ -48,6 +48,9 @@ test("email verification OTPs are six digits, HMAC protected, and expire after 1
     ),
     true,
   );
+  // Prompt J Run 4 (N2): wrong guesses no longer kill the live code.
+  // The token stays usable at and beyond the old 5-attempt cap — guessing
+  // is bounded by the VERIFY_EMAIL rate limiters, not by this check.
   assert.equal(
     isUsableAuthToken(
       {
@@ -59,7 +62,20 @@ test("email verification OTPs are six digits, HMAC protected, and expire after 1
       "EMAIL_VERIFICATION",
       now,
     ),
-    false,
+    true,
+  );
+  assert.equal(
+    isUsableAuthToken(
+      {
+        purpose: "EMAIL_VERIFICATION",
+        expiresAt: issued.expiresAt,
+        usedAt: null,
+        failedAttempts: EMAIL_OTP_MAX_ATTEMPTS + 100,
+      },
+      "EMAIL_VERIFICATION",
+      now,
+    ),
+    true,
   );
 });
 
