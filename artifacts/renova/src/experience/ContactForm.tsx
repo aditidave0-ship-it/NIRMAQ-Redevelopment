@@ -26,6 +26,7 @@ export function ContactForm() {
           actorType: data.get("actorType"),
           message: `${data.get("subject")}\n\n${data.get("message")}`,
           consent: data.get("consent") === "on",
+          website: data.get("website") ?? "",
         }),
       });
       const result = await response.json().catch(() => null);
@@ -152,6 +153,14 @@ export function ContactForm() {
           placeholder="Tell us about your society, requirement or question."
         />
       </label>
+      {/* Honeypot: hidden from people, filled only by bots. The API
+          rejects any submission where this has a value. */}
+      <div aria-hidden="true" style={{ display: "none" }}>
+        <label>
+          Website
+          <input name="website" tabIndex={-1} autoComplete="off" />
+        </label>
+      </div>
       <label className="experience-consent">
         <input name="consent" type="checkbox" required />
         <span>

@@ -543,7 +543,10 @@
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   gap: 32px;
 }
-.experience-footer-heading {
+/* Specificity must beat `.renova-experience h2` (ink on ivory), otherwise
+   the footer headings render ink-on-navy and fail contrast. */
+.renova-experience .experience-footer-heading,
+.experience-footer .experience-footer-heading {
   font-family: "Playfair Display", Georgia, serif;
   font-size: 15px;
   letter-spacing: 0.14em;

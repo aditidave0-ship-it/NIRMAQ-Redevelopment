@@ -39,6 +39,10 @@ function applySecurityHeaders(res: Response): void {
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), usb=()",
+  );
+  res.setHeader(
     "Content-Security-Policy",
     "default-src 'none'; frame-ancestors 'none'",
   );

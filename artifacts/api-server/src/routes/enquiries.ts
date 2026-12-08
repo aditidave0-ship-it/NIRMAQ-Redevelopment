@@ -43,6 +43,12 @@ export const enquirySchema = z.object({
   experienceYears: z.number().int().min(0).max(100).nullable().optional(),
   message: z.string().trim().min(10).max(5000),
   consent: z.literal(true),
+  // Honeypot: a hidden field real visitors never fill. Any value means a
+  // bot filled every field it could see, so validation rejects the
+  // submission before rate limiting, storage or email jobs. This sits
+  // alongside the existing per-IP/global/fingerprint rate limits; it does
+  // not replace them and needs no third-party CAPTCHA.
+  website: z.string().max(0).optional(),
   source: z
     .enum([
       "WEBSITE",
