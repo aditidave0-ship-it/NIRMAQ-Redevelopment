@@ -609,7 +609,7 @@ export function IntakeFormPage() {
                     setField("consent", event.target.checked)
                   }
                 />
-                I agree NIRMAQ may contact our society about this enquiry.
+                I confirm I am 18 or older, and I agree NIRMAQ may contact our society about this enquiry.
               </label>
             </section>
 
