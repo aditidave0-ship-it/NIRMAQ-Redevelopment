@@ -83,6 +83,7 @@ export function substituteMetaHtml(shell, pathname) {
   let html = shell;
   html = replaceTitle(html, meta.title);
   html = replaceMeta(html, "name", "description", meta.description);
+  html = replaceMeta(html, "name", "robots", meta.robots ?? "index, follow");
   html = replaceCanonical(html, canonical);
   html = replaceMeta(html, "property", "og:title", meta.title);
   html = replaceMeta(html, "property", "og:description", meta.description);
@@ -105,7 +106,11 @@ export function sitemapRoutes() {
 
 function main() {
   const shell = readFileSync(shellPath, "utf8");
-  const routes = sitemapRoutes();
+  // Noindex legal drafts are out of the sitemap but still prerendered,
+  // so crawlers see their own tags (and the noindex) without JavaScript.
+  const routes = [
+    ...new Set([...sitemapRoutes(), "/privacy", "/terms", "/grievance"]),
+  ];
   for (const route of routes) {
     const outDir = route === "/" ? distDir : join(distDir, route.slice(1));
     mkdirSync(outDir, { recursive: true });

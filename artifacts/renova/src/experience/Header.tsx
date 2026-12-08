@@ -20,7 +20,7 @@ export function ExperienceHeader() {
       </a>
       <div className="experience-header-inner">
         <Link href="/" className="experience-brand" aria-label={`${BRAND_NAME} home`}>
-          <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="" />
+          <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="" width={720} height={485} decoding="async" />
         </Link>
         <button
           className="experience-menu"
@@ -67,12 +67,16 @@ export function ExperienceFooter() {
           <Link href="/">Home</Link>
           <Link href="/feasibility-check">Feasibility</Link>
           <Link href="/ecosystem">Ecosystem</Link>
+          <Link href="/professionals/architects">Architects</Link>
+          <Link href="/professionals/others">Other professionals</Link>
           <Link href="/knowledge-centre">Knowledge centre</Link>
           <Link href="/contact">Contact</Link>
         </nav>
         <nav aria-label="Knowledge">
           <h2 className="experience-footer-heading">Knowledge</h2>
           <Link href="/knowledge-centre/dcpr-2034">DCPR 2034 guide</Link>
+          <Link href="/regulations">Regulations</Link>
+          <Link href="/knowledge-centre/faqs">FAQs</Link>
           <Link href="/societies/documents">Documents checklist</Link>
           <Link href="/knowledge-centre">
             Full knowledge centre on nirmaq.in
@@ -87,6 +91,7 @@ export function ExperienceFooter() {
           {/* Phone line: add a <p><a href="tel:…">…</a></p> here once the
               owner supplies a number. */}
           <p>We reply within 1 working day.</p>
+          <Link href="/privacy/request">Privacy request</Link>
         </div>
       </div>
       <div className="experience-footer-legal">

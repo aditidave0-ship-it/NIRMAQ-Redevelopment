@@ -33,6 +33,8 @@ export type PageMeta = {
   ogImage?: string;
   /** Open Graph type. Defaults to "website". */
   ogType?: string;
+  /** Robots directive. Defaults to "index, follow" for known public routes. */
+  robots?: string;
 };
 
 const PAGE_META: Record<string, PageMeta> = {
@@ -92,12 +94,12 @@ const PAGE_META: Record<string, PageMeta> = {
   "/societies/intake-form": {
     title: "NIRMAQ | Society Intake Form",
     description:
-      "Tell NIRMAQ about your building in plain English — fifteen short fields, under five minutes, no architect needed.",
+      "Tell NIRMAQ about your building in plain English — society, plot, flats and carpet-area details the team uses to start your feasibility study.",
   },
   "/societies/documents": {
     title: "NIRMAQ | Feasibility Documents",
     description:
-      "The eight documents NIRMAQ needs from your society before feasibility preparation can start — give each one, and track what the team has verified.",
+      "The eight documents NIRMAQ needs from your society before feasibility preparation can start — prepare each one and send the checklist to the NIRMAQ team.",
   },
   "/feasibility-dashboard": {
     title: "NIRMAQ | Feasibility Dashboard",
@@ -144,9 +146,14 @@ const PAGE_META: Record<string, PageMeta> = {
     description:
       "Talk to the NIRMAQ team about your society's redevelopment — enquiries, feasibility, and guidance.",
   },
+  // Legal pages are owner/counsel drafts with placeholders (see
+  // PrivacyPages.tsx): noindex until final, then flip to index and
+  // restore them to sitemap.xml.
   "/privacy": {
     title: "NIRMAQ | Privacy Policy",
-    description: "How NIRMAQ handles your information.",
+    description:
+      "How NIRMAQ handles enquiry, account and society information, and how to file a privacy request.",
+    robots: "noindex, follow",
   },
   "/privacy/request": {
     title: "NIRMAQ | File a Privacy Request",
@@ -155,11 +162,15 @@ const PAGE_META: Record<string, PageMeta> = {
   },
   "/terms": {
     title: "NIRMAQ | Terms of Use",
-    description: "The terms for using the NIRMAQ website.",
+    description:
+      "The terms that apply when housing societies, developers and professionals use the NIRMAQ website.",
+    robots: "noindex, follow",
   },
   "/grievance": {
     title: "NIRMAQ | Grievance Redressal",
-    description: "How to raise a grievance with NIRMAQ.",
+    description:
+      "How to raise a concern or grievance with NIRMAQ about the website or your information.",
+    robots: "noindex, follow",
   },
   "/regulations": {
     title: "NIRMAQ | Regulations",
@@ -169,26 +180,35 @@ const PAGE_META: Record<string, PageMeta> = {
   "/about": {
     title: "NIRMAQ | About",
     description:
-      "NIRMAQ connects Mumbai housing societies, developers, PMCs, architects and professionals to make redevelopment simpler and better connected.",
+      "About NIRMAQ and founder Aziz Parihar — an independent redevelopment consultant connecting Mumbai housing societies, developers, PMCs and professionals.",
   },
   "/success-stories": {
     title: "NIRMAQ | Success Stories",
     description:
-      "NIRMAQ success stories will document the challenge, the people, the process and the community outcome.",
+      "How NIRMAQ documents redevelopment journeys — the challenge, the people, the process and the community outcome, from society, developer and professional perspectives.",
   },
 };
 
 /** The search title and description for a route. Unknown routes get the site default — never an empty title. */
 export function getPageMeta(pathname: string): PageMeta {
-  const meta = PAGE_META[pathname] ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
+  const known = PAGE_META[pathname];
+  const meta = known ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
   return {
     ...meta,
     ogImage: meta.ogImage ?? SITE_OG_IMAGE,
     ogType: meta.ogType ?? "website",
+    // Only known public routes are indexable. The login workspace, the
+    // design spike, legacy redirect paths and unknown (404) routes are
+    // noindex. Ecosystem profile pages are public directory entries.
+    robots:
+      meta.robots ??
+      (known || pathname.startsWith("/ecosystem/")
+        ? "index, follow"
+        : "noindex, follow"),
   };
 }
 
 /** The canonical URL for a route — the one address Google should index for it. */
 export function getCanonicalUrl(pathname: string): string {
-  return `https://nirmaq.in${pathname === "/" ? "" : pathname}`;
+  return `https://nirmaq.in${pathname === "/" ? "/" : pathname}`;
 }
