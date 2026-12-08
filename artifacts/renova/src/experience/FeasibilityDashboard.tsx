@@ -51,7 +51,7 @@ import type {
  */
 
 const STORAGE_KEY = "nirmaq.feasibility-dashboard.v1";
-const FILE_ACCEPT = "image/*,.pdf";
+const FILE_ACCEPT = ".pdf,.jpg,.jpeg,.png";
 
 type SavedState = {
   answers: DashboardAnswers;
@@ -691,7 +691,7 @@ export function FeasibilityDashboardPage() {
                     }))
                   }
                 />
-                NIRMAQ may contact our society about this enquiry.
+                I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry.
               </label>
             </section>
 

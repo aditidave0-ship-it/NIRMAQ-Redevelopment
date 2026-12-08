@@ -624,7 +624,7 @@ export function FeasibilityDocumentsPage() {
                 }))
               }
             />
-            NIRMAQ may contact our society about this enquiry.
+            I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry.
           </label>
         </section>
 
