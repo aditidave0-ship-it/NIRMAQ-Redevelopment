@@ -1,7 +1,13 @@
 import { Router, type IRouter } from "express";
 import { z } from "@workspace/api-zod";
-import { and, desc, eq, ilike, inArray, or, ne } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, or, ne } from "drizzle-orm";
 import { getDb, requireAuth, requireRole } from "../lib/session";
+import {
+  AUTH_RATE_LIMIT_POLICIES,
+  authRateLimitSubject,
+  enforceAuthRateLimit,
+  tooManyRequestsError,
+} from "../lib/auth-rate-limit";
 import {
   auditLogs,
   opportunityInterests,
@@ -15,9 +21,11 @@ import {
   isDuplicateInterestError,
 } from "../lib/interest-policy";
 import {
+  MAX_OPEN_OPPORTUNITIES_PER_SOCIETY,
   assertOpportunityClosable,
   assertOpportunityEditable,
   assertOpportunityPublishable,
+  assertOpportunitySubmittable,
   interestStateForReview,
 } from "../lib/opportunity-policy";
 import { parseListPagination } from "../lib/pagination";
@@ -138,6 +146,33 @@ router.get(
   },
 );
 
+// Prompt J Run 4 (N3) — the opportunity-creation quota, mirroring
+// rateLimitFeasibilityCreate. Two buckets, same shape as the auth
+// actions: a per-IP bucket at 10x and a per-organization bucket at the
+// policy limit. Runs before the transaction, so a limited request creates
+// nothing.
+async function rateLimitOpportunityCreate(
+  database: ReturnType<typeof getDb>,
+  request: { ip?: string },
+  organizationId: string,
+) {
+  await enforceAuthRateLimit(
+    database,
+    "OPPORTUNITY_CREATE",
+    authRateLimitSubject(request.ip || "unknown", "*"),
+    {
+      ...AUTH_RATE_LIMIT_POLICIES.OPPORTUNITY_CREATE,
+      limit: AUTH_RATE_LIMIT_POLICIES.OPPORTUNITY_CREATE.limit * 10,
+    },
+  );
+  await enforceAuthRateLimit(
+    database,
+    "OPPORTUNITY_CREATE",
+    authRateLimitSubject("organization", organizationId),
+    AUTH_RATE_LIMIT_POLICIES.OPPORTUNITY_CREATE,
+  );
+}
+
 router.post(
   "/opportunities",
   requireAuth(),
@@ -155,7 +190,45 @@ router.post(
         return response.status(404).json({
           error: "Create a society profile before posting an opportunity",
         });
+      // Prompt J Run 4 (N3) — the creation route had no quota and
+      // publish:true went straight to the public directory. The rate
+      // (5/day per society, 50/day per IP) runs before the transaction,
+      // so a limited request creates nothing; the open cap runs inside
+      // it (below), mirroring feasibility's C4 treatment.
+      await rateLimitOpportunityCreate(
+        database,
+        request,
+        request.auth!.organizationId!,
+      );
       const [opportunity] = await database.transaction(async (tx) => {
+        // Prompt J Run 4 (N3) — the open-opportunity cap. Lock the
+        // society row FOR UPDATE so two concurrent creates for the same
+        // society serialize — the count below cannot be read by both at
+        // once (the same TOCTOU shape as feasibility's C1) — then count
+        // OPEN opportunities (every status except CLOSED) inside the
+        // same transaction and refuse at the cap. Different societies
+        // lock different rows, so they still create in parallel.
+        const [lockedSociety] = await tx
+          .select()
+          .from(societies)
+          .where(eq(societies.id, society.id))
+          .for("update");
+        if (!lockedSociety)
+          throw Object.assign(
+            new Error("Create a society profile before posting an opportunity"),
+            { status: 404 },
+          );
+        const [open] = await tx
+          .select({ value: count() })
+          .from(opportunities)
+          .where(
+            and(
+              eq(opportunities.societyId, society.id),
+              ne(opportunities.status, "CLOSED"),
+            ),
+          );
+        if ((open?.value ?? 0) >= MAX_OPEN_OPPORTUNITIES_PER_SOCIETY)
+          throw tooManyRequestsError();
         const [created] = await tx
           .insert(opportunities)
           .values({
@@ -166,14 +239,20 @@ router.post(
             memberCount: input.memberCount ?? null,
             buildingAge: input.buildingAge ?? null,
             siteArea: input.siteArea ?? null,
-            status: input.publish ? "PUBLISHED" : "DRAFT",
-            publishedAt: input.publish ? new Date() : null,
+            // Prompt J Run 4 (N3) — publish:true no longer goes
+            // straight to the public directory. It submits the
+            // opportunity for review (UNDER_REVIEW): an Admin publishes
+            // it (POST /admin/opportunities/:id/publish) after review.
+            // publishedAt stays null until then, so the public
+            // directory (which lists PUBLISHED only) never sees it.
+            status: input.publish ? "UNDER_REVIEW" : "DRAFT",
+            publishedAt: null,
           })
           .returning();
         await tx.insert(auditLogs).values({
           actorUserId: request.auth!.userId,
           action: input.publish
-            ? "OPPORTUNITY_CREATED_AND_PUBLISHED"
+            ? "OPPORTUNITY_CREATED_AND_SUBMITTED_FOR_REVIEW"
             : "OPPORTUNITY_CREATED",
           entityType: "OPPORTUNITY",
           entityId: created.id,
@@ -316,12 +395,19 @@ router.post(
         .limit(1);
       if (!owned)
         return response.status(404).json({ error: "Opportunity not found" });
-      assertOpportunityPublishable(owned.status);
+      // Prompt J Run 4 (N3) — this endpoint no longer publishes. It
+      // SUBMITS the draft for review (DRAFT -> UNDER_REVIEW); an Admin
+      // publishes it after review (POST /admin/opportunities/:id/publish
+      // below). The path stays /publish so existing callers keep working
+      // — but the response now carries status UNDER_REVIEW, and the
+      // public directory (PUBLISHED only) does not list it until the
+      // Admin publishes.
+      assertOpportunitySubmittable(owned.status);
       const now = new Date();
       const [opportunity] = await database.transaction(async (tx) => {
         const [updated] = await tx
           .update(opportunities)
-          .set({ status: "PUBLISHED", publishedAt: now, updatedAt: now })
+          .set({ status: "UNDER_REVIEW", updatedAt: now })
           .where(
             and(
               eq(opportunities.id, owned.id),
@@ -336,9 +422,62 @@ router.post(
           );
         await tx.insert(auditLogs).values({
           actorUserId: request.auth!.userId,
-          action: "OPPORTUNITY_PUBLISHED",
+          action: "OPPORTUNITY_SUBMITTED_FOR_REVIEW",
           entityType: "OPPORTUNITY",
           entityId: owned.id,
+        });
+        return [updated];
+      });
+      return response.json({ opportunity });
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
+
+// Prompt J Run 4 (N3) — the publish gate: only an Admin moves an
+// opportunity from UNDER_REVIEW to PUBLISHED, after review. The society
+// cannot publish its own brief into the public directory any more —
+// neither with publish:true on create nor with the society publish
+// endpoint (both now submit for review instead).
+router.post(
+  "/admin/opportunities/:id/publish",
+  requireAuth(),
+  requireRole("ADMIN"),
+  async (request, response, next) => {
+    try {
+      const opportunityId = z.string().uuid().parse(request.params.id);
+      const database = getDb();
+      const [row] = await database
+        .select({ id: opportunities.id, status: opportunities.status })
+        .from(opportunities)
+        .where(eq(opportunities.id, opportunityId))
+        .limit(1);
+      if (!row)
+        return response.status(404).json({ error: "Opportunity not found" });
+      assertOpportunityPublishable(row.status);
+      const now = new Date();
+      const [opportunity] = await database.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(opportunities)
+          .set({ status: "PUBLISHED", publishedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(opportunities.id, row.id),
+              eq(opportunities.status, row.status),
+            ),
+          )
+          .returning();
+        if (!updated)
+          throw Object.assign(
+            new Error("Opportunity status changed. Reload before continuing."),
+            { status: 409 },
+          );
+        await tx.insert(auditLogs).values({
+          actorUserId: request.auth!.userId,
+          action: "OPPORTUNITY_PUBLISHED",
+          entityType: "OPPORTUNITY",
+          entityId: row.id,
         });
         return [updated];
       });

@@ -691,6 +691,21 @@ router.post(
   },
 );
 
+// Prompt J Run 4 (H3-3) — upload metadata arrives in headers (see the
+// documents route below), encodeURIComponent'd by the caller. A missing,
+// repeated or undecodable header parses as undefined, so the Zod check in
+// the handler rejects it with 400.
+function decodeUploadHeader(
+  value: string | string[] | undefined,
+): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
 router.post(
   "/feasibility/:id/documents",
   requireAuth(),
@@ -718,18 +733,39 @@ router.post(
         return response
           .status(409)
           .json({ error: "Documents cannot be added in this status" });
+      // Prompt J Run 4 (H3-3) — fileName/category no longer travel in
+      // the URL query string: edge/proxy logs, browser history and
+      // referers all record the full URL, so private document names and
+      // categories leaked outside the app's control (the app's own logs
+      // strip the query; nothing else does). They arrive in request
+      // headers instead (x-feasibility-filename / x-feasibility-category,
+      // encodeURIComponent'd by the caller) — headers are not part of
+      // the URL and carry the same values with the existing parsers.
+      // The query form is rejected outright (400) so a stale caller
+      // fails loudly instead of silently leaking metadata into logs.
+      // Multipart fields would need a new parsing dependency, and the
+      // upload body is a raw binary stream — headers are the change
+      // that needs no new dependency and no lockfile change.
+      if (
+        request.query.fileName !== undefined ||
+        request.query.category !== undefined
+      )
+        return response.status(400).json({
+          error:
+            "Send fileName and category in request headers, not the query string",
+        });
       const fileName = z
         .string()
         .trim()
         .min(1)
         .max(500)
-        .parse(request.query.fileName);
+        .parse(decodeUploadHeader(request.headers["x-feasibility-filename"]));
       const category = z
         .string()
         .trim()
         .min(2)
         .max(80)
-        .parse(request.query.category);
+        .parse(decodeUploadHeader(request.headers["x-feasibility-category"]));
       const contentType = String(request.headers["content-type"] ?? "").split(
         ";",
       )[0];

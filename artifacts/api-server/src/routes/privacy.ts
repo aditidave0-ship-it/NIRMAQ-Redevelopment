@@ -26,9 +26,14 @@ import {
 import { readSession, requireAuth, requireRole } from "../lib/session";
 import {
   assertConsentPurpose,
+  analyticsConsentEvent,
   consentWithdrawalEvent,
   type ConsentPurpose,
 } from "../lib/consent-policy";
+import {
+  latestAnonymousAnalyticsConsent,
+  recordAnonymousAnalyticsConsent,
+} from "../lib/analytics-consent";
 import {
   enforceAuthRateLimit,
   authRateLimitSubject,
@@ -51,6 +56,7 @@ import {
   PRIVACY_STATUS_TOKEN_TTL_MS,
   PRIVACY_VERIFICATION_MAX_ATTEMPTS,
   PRIVACY_VERIFICATION_TTL_MS,
+  PRIVACY_VERIFY_REQUEST_TTL_MS,
   hashPrivacyToken,
   issuePrivacyToken,
   privacyReference,
@@ -82,15 +88,6 @@ const privacyRequestSubmitSchema = z.object({
 });
 const privacyVerifySchema = z.object({
   token: z.string().min(32).max(256),
-});
-const privacyStatusQuerySchema = z.object({
-  // Optional here on purpose: a missing token is an authentication failure
-  // (401), not a validation failure (400). The query-param form is a
-  // DEPRECATED fallback (Prompt J Run 2, B7 — tokens do not belong in
-  // URLs: they land in logs and history). Clients should send the token
-  // in the x-privacy-status-token header instead; the header wins when
-  // both are present.
-  token: z.string().min(32).max(256).optional(),
 });
 const consentWithdrawSchema = z.object({
   subjectType: z.enum(["ENQUIRY", "ACCOUNT"]),
@@ -281,6 +278,9 @@ const SUBJECT_VISIBLE_ACTIONS = new Set([
   "REJECTED",
   "CLOSED",
   "MORE_INFORMATION_REQUIRED",
+  // Prompt J Run 4 (N4): a status token re-issued after the requester
+  // lost theirs — the requester sees that a fresh token was issued.
+  "STATUS_TOKEN_REISSUED",
 ]);
 
 function subjectEventView(event: PrivacyRequestEventRow) {
@@ -630,8 +630,79 @@ router.post(
           .limit(1)
           .for("update");
         if (!row) return { outcome: "NOT_FOUND" as const };
-        if (row.status !== "IDENTITY_PENDING")
-          return { outcome: "ALREADY_VERIFIED" as const };
+        // Prompt J Run 4 (N4) — status-token re-issue. A verified
+        // requester who lost their status token has no re-issue path: the
+        // admin verify route only acts on IDENTITY_PENDING requests, and
+        // every status read rotates the token, so a lost rotated token
+        // stranded them. The re-issue endpoint (POST .../status/reissue
+        // below) emails a fresh verification link; presenting that fresh
+        // token here — to an already-verified request — issues a fresh
+        // status token instead of verifying again. The request's status
+        // and verificationUsedAt are untouched, and the event is recorded
+        // as STATUS_TOKEN_REISSUED, not VERIFIED. Anything else (wrong
+        // or expired token, exhausted attempts) is the same neutral
+        // outcome as before: no oracle about the request's state.
+        if (row.status !== "IDENTITY_PENDING") {
+          const now = new Date();
+          if (
+            row.verificationAttempts >= PRIVACY_VERIFICATION_MAX_ATTEMPTS ||
+            !row.verificationTokenHash ||
+            !row.verificationExpiresAt ||
+            row.verificationExpiresAt.getTime() <= now.getTime()
+          )
+            return { outcome: "ALREADY_VERIFIED" as const };
+          if (!verifyPrivacyTokenHash(input.token, row.verificationTokenHash)) {
+            const attempts = row.verificationAttempts + 1;
+            await tx
+              .update(privacyRequests)
+              .set({ verificationAttempts: attempts, updatedAt: now })
+              .where(eq(privacyRequests.id, row.id));
+            await recordRequestEvent(tx, {
+              requestId: row.id,
+              actorType: "SYSTEM",
+              action: "VERIFICATION_FAILED",
+              metadata: { attempts },
+            });
+            return { outcome: "INVALID" as const };
+          }
+          const statusToken = issuePrivacyToken(
+            PRIVACY_STATUS_TOKEN_TTL_MS,
+            now,
+          );
+          const [updated] = await tx
+            .update(privacyRequests)
+            .set({
+              // Option B (Aditi, 9 Dec 2026): the verification link is
+              // single-use — clear its hash on success so the same link
+              // cannot be replayed; a replay gets the neutral 404.
+              verificationTokenHash: null,
+              verificationExpiresAt: null,
+              statusTokenHash: statusToken.tokenHash,
+              statusTokenExpiresAt: statusToken.expiresAt,
+              updatedAt: now,
+            })
+            .where(eq(privacyRequests.id, row.id))
+            .returning();
+          await recordRequestEvent(tx, {
+            requestId: row.id,
+            actorType: "SUBJECT",
+            action: "STATUS_TOKEN_REISSUED",
+            metadata: { method: "email-token-reissue" },
+          });
+          const history = await tx
+            .select()
+            .from(privacyRequestEvents)
+            .where(eq(privacyRequestEvents.requestId, row.id))
+            .orderBy(desc(privacyRequestEvents.createdAt));
+          return {
+            outcome: "REISSUED" as const,
+            request: updated,
+            statusToken: statusToken.token,
+            history: history
+              .filter((event) => SUBJECT_VISIBLE_ACTIONS.has(event.action))
+              .map(subjectEventView),
+          };
+        }
         const now = new Date();
         if (
           row.verificationAttempts >= PRIVACY_VERIFICATION_MAX_ATTEMPTS ||
@@ -659,6 +730,11 @@ router.post(
           .update(privacyRequests)
           .set({
             verificationUsedAt: now,
+            // Option B (Aditi, 9 Dec 2026): clear the verification
+            // token hash on success so the original emailed link
+            // cannot be reused after verification.
+            verificationTokenHash: null,
+            verificationExpiresAt: null,
             status: "SUBMITTED",
             statusTokenHash: statusToken.tokenHash,
             statusTokenExpiresAt: statusToken.expiresAt,
@@ -692,13 +768,96 @@ router.post(
       // wrong. The outcomes were 404/409/400 before, which told anyone
       // holding a reference whether it exists and whether it was verified.
       // The failed-attempt accounting above still runs for a wrong token.
-      if (verified.outcome !== "VERIFIED")
+      // A REISSUED outcome (N4) answers exactly like VERIFIED: the
+      // caller proved ownership of the requester's inbox, so they get
+      // the fresh status token.
+      if (verified.outcome !== "VERIFIED" && verified.outcome !== "REISSUED")
         return response.status(404).json({ error: "Privacy request not found" });
       return response.json({
         reference: verified.request.reference,
         status: verified.request.status,
         statusToken: verified.statusToken,
         history: verified.history,
+      });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Public: email a fresh verification link to re-issue a lost status token
+// ---------------------------------------------------------------------------
+// Prompt J Run 4 (N4): status checks are effectively single-use — every
+// successful read rotates the bearer, and there was no re-issue path once
+// verified, so a requester who lost the rotated token could never check
+// status again. This endpoint emails a fresh 1-hour verification link
+// (same #verify= fragment form as the original, never a query string) to
+// the request's email address; verifying with it issues a fresh status
+// token (see the REISSUED branch in the verify endpoint above). The
+// answer is neutral 202 whether or not the reference exists, so the
+// endpoint cannot be used to probe for references. Rate-limited per
+// reference (5/hr — the PRIVACY_REQUEST policy) so it cannot be used to
+// flood the requester's inbox. For an IDENTITY_PENDING request this is
+// simply a resend of the verification link (the fresh token replaces the
+// pending one); for a verified request it is the re-issue path.
+router.post(
+  "/privacy/requests/:reference/status/reissue",
+  async (request, response, next) => {
+    try {
+      const reference = z.string().min(1).max(40).parse(request.params.reference);
+      const database = requireDb();
+      await rateLimitPrivacyRequest(
+        database,
+        request,
+        reference,
+        "PRIVACY_REQUEST",
+      );
+      const reissued = await database.transaction(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(privacyRequests)
+          .where(eq(privacyRequests.reference, reference))
+          .limit(1)
+          .for("update");
+        if (!row) return null;
+        const now = new Date();
+        const verification = issuePrivacyToken(
+          PRIVACY_VERIFICATION_TTL_MS,
+          now,
+        );
+        await tx
+          .update(privacyRequests)
+          .set({
+            verificationTokenHash: verification.tokenHash,
+            verificationExpiresAt: verification.expiresAt,
+            verificationAttempts: 0,
+            updatedAt: now,
+          })
+          .where(eq(privacyRequests.id, row.id));
+        await recordRequestEvent(tx, {
+          requestId: row.id,
+          actorType: "SYSTEM",
+          action: "VERIFICATION_SENT",
+          metadata: { method: "status-token-reissue" },
+        });
+        return { email: row.email, token: verification.token };
+      });
+      if (reissued) {
+        await sendVerificationEmail(
+          reissued.email,
+          reference,
+          reissued.token,
+        );
+      }
+      return response.status(202).json({
+        message:
+          "If we hold a request with this reference, a fresh verification link is on its way to the requester's email",
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -719,71 +878,90 @@ router.get(
   async (request, response, next) => {
     try {
       const reference = z.string().min(1).max(40).parse(request.params.reference);
-      const query = privacyStatusQuerySchema.parse(request.query);
-      // B7: the token travels in the x-privacy-status-token header by
-      // preference. The ?token= query form still works as a deprecated
-      // fallback (the frontend's privacy page still links that way until
-      // its Phase 2 follow-up) — but every successful read ROTATES the
-      // token, so a token copied out of a URL or log entry goes stale
-      // after its next legitimate use.
+      // Prompt J Run 4, fix-9 residual: the ?token= query fallback is
+      // gone — the status token travels in the x-privacy-status-token
+      // header only. PR #75 moved the verification token to a #verify=
+      // fragment and the frontend migrated in the same PR, so zero
+      // consumers of the query form remain; the backend comment claiming
+      // the frontend still linked that way was stale, and PR #75's fix-9
+      // decision (tokens do not belong in URLs) supersedes it. A token
+      // in the query is ignored, never read — the response is the same
+      // 401 as for a missing token.
       const headerToken = request.headers["x-privacy-status-token"];
       const token =
-        (typeof headerToken === "string" && headerToken.length > 0
+        typeof headerToken === "string" && headerToken.length > 0
           ? headerToken
-          : undefined) ?? query.token;
+          : undefined;
       const database = requireDb();
       await rateLimitPrivacyStatus(database, request, token);
-      const [row] = await database
-        .select()
-        .from(privacyRequests)
-        .where(eq(privacyRequests.reference, reference))
-        .limit(1);
-      // Prompt J Run 3 (privacy-reference oracle) — an unknown reference
-      // answers exactly like a known reference with a bad token (401, same
-      // message), so the endpoint no longer tells a caller whether a
-      // reference exists.
-      if (!row)
+      // Prompt J Run 4 (N4): the read + rotation run in ONE transaction
+      // with the row locked FOR UPDATE. The old code did a plain select
+      // and a plain update while the comment claimed the token "is
+      // replaced in the same transaction as the read" — there was no
+      // transaction, so two concurrent reads could both pass the hash
+      // check, both rotate, and the last writer won, stranding the first
+      // caller with a dead token. Serialized, the second read sees the
+      // rotated hash and is refused 401 instead of being handed a token
+      // that is already dead.
+      const result = await database.transaction(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(privacyRequests)
+          .where(eq(privacyRequests.reference, reference))
+          .limit(1)
+          .for("update");
+        // Prompt J Run 3 (privacy-reference oracle) — an unknown reference
+        // answers exactly like a known reference with a bad token (401, same
+        // message), so the endpoint no longer tells a caller whether a
+        // reference exists.
+        if (!row) return { outcome: "UNAUTHORIZED" as const };
+        const now = new Date();
+        const effectiveExpiry = statusTokenEffectiveExpiry(row);
+        if (
+          !token ||
+          !row.statusTokenHash ||
+          !effectiveExpiry ||
+          effectiveExpiry.getTime() <= now.getTime() ||
+          !verifyPrivacyTokenHash(token, row.statusTokenHash)
+        )
+          return { outcome: "UNAUTHORIZED" as const };
+        // B7: rotate on use. The token just presented is replaced in the
+        // same transaction as the read, and the fresh token is returned —
+        // the caller must store it for the next check. A leaked or
+        // replayed old token is a 401 from here on.
+        const rotated = issuePrivacyToken(PRIVACY_STATUS_TOKEN_TTL_MS, now);
+        await tx
+          .update(privacyRequests)
+          .set({
+            statusTokenHash: rotated.tokenHash,
+            statusTokenExpiresAt: rotated.expiresAt,
+            updatedAt: now,
+          })
+          .where(eq(privacyRequests.id, row.id));
+        const history = await tx
+          .select()
+          .from(privacyRequestEvents)
+          .where(eq(privacyRequestEvents.requestId, row.id))
+          .orderBy(desc(privacyRequestEvents.createdAt));
+        return {
+          outcome: "OK" as const,
+          row,
+          statusToken: rotated.token,
+          history,
+        };
+      });
+      if (result.outcome === "UNAUTHORIZED")
         return response
           .status(401)
           .json({ error: "A valid status token is required" });
-      const now = new Date();
-      const effectiveExpiry = statusTokenEffectiveExpiry(row);
-      if (
-        !token ||
-        !row.statusTokenHash ||
-        !effectiveExpiry ||
-        effectiveExpiry.getTime() <= now.getTime() ||
-        !verifyPrivacyTokenHash(token, row.statusTokenHash)
-      )
-        return response
-          .status(401)
-          .json({ error: "A valid status token is required" });
-      // B7: rotate on use. The token just presented is replaced in the
-      // same transaction as the read, and the fresh token is returned —
-      // the caller must store it for the next check. A leaked or
-      // replayed old token is a 401 from here on.
-      const rotated = issuePrivacyToken(PRIVACY_STATUS_TOKEN_TTL_MS, now);
-      await database
-        .update(privacyRequests)
-        .set({
-          statusTokenHash: rotated.tokenHash,
-          statusTokenExpiresAt: rotated.expiresAt,
-          updatedAt: now,
-        })
-        .where(eq(privacyRequests.id, row.id));
-      const history = await database
-        .select()
-        .from(privacyRequestEvents)
-        .where(eq(privacyRequestEvents.requestId, row.id))
-        .orderBy(desc(privacyRequestEvents.createdAt));
       return response.json({
-        request: publicRequestView(row),
-        history: history
+        request: publicRequestView(result.row),
+        history: result.history
           .filter((event) => SUBJECT_VISIBLE_ACTIONS.has(event.action))
           .map(subjectEventView),
         // The rotated token: store this and use it (in the header) next
         // time. The token just used no longer works.
-        statusToken: rotated.token,
+        statusToken: result.statusToken,
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -976,6 +1154,154 @@ router.get(
           createdAt: event.createdAt,
         })),
       });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Public: analytics consent (grant / withdraw) + current choice
+// ---------------------------------------------------------------------------
+// Prompt J Run 4 (H3-1): GA4 consent had no withdrawal path — it lived
+// only in the visitor's localStorage, with no server-side record, no way
+// for the team to honour a withdrawal, and a privacy page silent on
+// analytics and cookies. These endpoints are the server side of that
+// path, and the CSP widening for the tag hosts (H3-2, vercel.json) exists
+// only because they do — never widen the CSP without the withdrawal path.
+//
+// Two stores, one choice, no migration:
+//   * Signed-in visitors: the Phase B consent ledger (ACCOUNT + ANALYTICS
+//     purpose — the purpose column is a free varchar, so no migration).
+//     The existing /privacy/consent/withdraw (purpose ANALYTICS) and
+//     /privacy/consent/me endpoints then cover withdrawal + history for
+//     them automatically.
+//   * Anonymous visitors: audit_logs keyed by their browser visitor id
+//     (see lib/analytics-consent.ts). The ledger cannot hold them — its
+//     subject model is ENQUIRY | ACCOUNT with a NOT NULL email — and no
+//     fake email is invented here.
+// The banner and the privacy page POST the choice here (best-effort — the
+// browser's localStorage gate still enforces it immediately) and GET the
+// server choice on load, adopting it when present: a withdrawal honoured
+// server-side survives the visitor clearing localStorage.
+const analyticsConsentSchema = z.object({
+  visitorId: z.string().uuid(),
+  choice: z.enum(["granted", "denied"]),
+});
+router.post(
+  "/privacy/consent/analytics",
+  async (request, response, next) => {
+    try {
+      const input = analyticsConsentSchema.parse(request.body);
+      const database = requireDb();
+      await enforceAuthRateLimit(
+        database,
+        "ANALYTICS_CONSENT",
+        authRateLimitSubject(request.ip || "unknown", "*"),
+        AUTH_RATE_LIMIT_POLICIES.ANALYTICS_CONSENT,
+      );
+      // Optional auth, never required: a signed-in visitor gets the
+      // ledger row as well. A bad or missing session is simply anonymous.
+      const auth = await readSession(request).catch(() => null);
+      const recorded = await database.transaction(async (tx) => {
+        await recordAnonymousAnalyticsConsent(
+          tx,
+          input.visitorId,
+          input.choice,
+        );
+        if (auth) {
+          const [event] = await tx
+            .insert(privacyConsentEvents)
+            .values(
+              analyticsConsentEvent({
+                subjectType: "ACCOUNT",
+                subjectId: auth.userId,
+                email: auth.email.toLowerCase(),
+                choice: input.choice,
+              }),
+            )
+            .returning();
+          await writeAuditLog(tx, {
+            actorUserId: auth.userId,
+            action:
+              input.choice === "granted"
+                ? "PRIVACY_CONSENT_GIVEN"
+                : "PRIVACY_CONSENT_WITHDRAWN",
+            // Prompt J Run 4 (H3-1) fix: AuditEntry requires entityType
+            // (the prepared code omitted it and failed typecheck). The
+            // target row is the consent ledger event, so it names that
+            // table's subject, per lib/audit.ts's convention.
+            entityType: "PRIVACY_CONSENT_EVENT",
+            entityId: event.id,
+            metadata: {
+              subjectType: "ACCOUNT",
+              subjectId: auth.userId,
+              purpose: "ANALYTICS",
+            },
+          });
+          return { source: "ledger" as const };
+        }
+        return { source: "server" as const };
+      });
+      return response.status(201).json({
+        choice: input.choice,
+        source: recorded.source,
+        message:
+          input.choice === "granted"
+            ? "Analytics consent recorded."
+            : "Analytics consent withdrawn. Nothing is collected, and a withdrawal never deletes anything else.",
+      });
+    } catch (error) {
+      if (isPrivacySchemaUnavailable(error))
+        return response.status(503).json({
+          error: "Privacy features are temporarily unavailable",
+          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+        });
+      return next(error);
+    }
+  },
+);
+
+router.get(
+  "/privacy/consent/analytics",
+  async (request, response, next) => {
+    try {
+      const visitorId = z.string().uuid().parse(request.query.visitorId);
+      const database = requireDb();
+      // A signed-in visitor's ledger row is the DPDP record; the
+      // browser-state (audit) row is what the banner reconciles
+      // against. Prefer the ledger when both exist and disagree — the
+      // identified record is the one the team acts on.
+      const auth = await readSession(request).catch(() => null);
+      if (auth) {
+        const [latest] = await database
+          .select({ action: privacyConsentEvents.action })
+          .from(privacyConsentEvents)
+          .where(
+            and(
+              eq(privacyConsentEvents.subjectType, "ACCOUNT"),
+              eq(privacyConsentEvents.subjectId, auth.userId),
+              eq(privacyConsentEvents.purpose, "ANALYTICS"),
+            ),
+          )
+          .orderBy(desc(privacyConsentEvents.createdAt))
+          .limit(1);
+        if (latest)
+          return response.json({
+            choice: latest.action === "GIVEN" ? "granted" : "denied",
+            source: "ledger",
+          });
+      }
+      const choice = await latestAnonymousAnalyticsConsent(
+        database,
+        visitorId,
+      );
+      return response.json({ choice, source: "server" });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
         return response.status(503).json({
@@ -1365,12 +1691,40 @@ router.post(
           return { outcome: "NO_PENDING_REQUEST" as const };
         if (pending.actorUserId === request.auth!.userId)
           return { outcome: "SAME_ADMIN" as const };
+        // Prompt J Run 4, boundary-(c): the pending request expires.
+        // A VERIFY_REQUESTED event older than 72h is stale — the reason
+        // it was requested may no longer hold — so it cannot be
+        // confirmed; the requesting admin must re-request. The expiry is
+        // recorded in the event log, so a stale confirm attempt is
+        // visible in the trail.
         const now = new Date();
+        if (
+          pending.createdAt.getTime() <
+          now.getTime() - PRIVACY_VERIFY_REQUEST_TTL_MS
+        ) {
+          await recordRequestEvent(tx, {
+            requestId,
+            actorUserId: request.auth!.userId,
+            actorType: "ADMIN",
+            action: "VERIFY_REQUEST_EXPIRED",
+            metadata: {
+              method: "out-of-band",
+              requestedBy: pending.actorUserId,
+              requestedAt: pending.createdAt,
+            },
+          });
+          return { outcome: "VERIFY_REQUEST_EXPIRED" as const };
+        }
         const statusToken = issuePrivacyToken(PRIVACY_STATUS_TOKEN_TTL_MS, now);
         const [updated] = await tx
           .update(privacyRequests)
           .set({
             verificationUsedAt: now,
+            // Option B (Aditi, 9 Dec 2026): clear the verification
+            // token hash on success so the original emailed link
+            // cannot be reused after verification.
+            verificationTokenHash: null,
+            verificationExpiresAt: null,
             status: "SUBMITTED",
             statusTokenHash: statusToken.tokenHash,
             statusTokenExpiresAt: statusToken.expiresAt,
@@ -1432,6 +1786,12 @@ router.post(
           error:
             "The admin who requested verification cannot confirm it — a second admin must confirm.",
         });
+      if (outcome.outcome === "VERIFY_REQUEST_EXPIRED")
+        return response.status(410).json({
+          error:
+            "This verification request has expired. Ask a different admin to request verification again.",
+          code: "VERIFY_REQUEST_EXPIRED",
+        });
       return response.json({
         reference: outcome.request.reference,
         status: outcome.request.status,
@@ -1461,7 +1821,11 @@ router.get(
       const rows = await database
         .select()
         .from(privacyRetentionPolicies)
-        .orderBy(privacyRetentionPolicies.dataCategory);
+        .orderBy(privacyRetentionPolicies.dataCategory)
+        // Prompt J Run 4 (B8 residual): the last uncapped list endpoint.
+        // The table holds 6 categories today, but no list endpoint
+        // returns an unbounded payload.
+        .limit(100);
       return response.json({ policies: rows });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))

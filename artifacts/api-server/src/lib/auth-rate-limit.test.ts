@@ -55,6 +55,20 @@ test("Prompt L policies: standard tier and feasibility quotas", () => {
     limit: 10,
     windowMs: 15 * 60 * 1000,
   });
+  // Prompt J Run 4 (N3): a society may create 5 opportunities a day —
+  // the same count as the open-opportunity cap, so a single day of
+  // creation cannot open more than the cap allows.
+  assert.deepEqual(AUTH_RATE_LIMIT_POLICIES.OPPORTUNITY_CREATE, {
+    limit: 5,
+    windowMs: 24 * 60 * 60 * 1000,
+  });
+  // Prompt J Run 4 (H3-1): the public analytics-consent endpoint is
+  // rate-limited per IP so one visitor cannot flood the audit log with
+  // consent flips.
+  assert.deepEqual(AUTH_RATE_LIMIT_POLICIES.ANALYTICS_CONSENT, {
+    limit: 20,
+    windowMs: 60 * 60 * 1000,
+  });
   // Every new action name fits the authRateLimits.action column (varchar 48).
   for (const action of [
     "STANDARD_REQUEST",
@@ -63,6 +77,8 @@ test("Prompt L policies: standard tier and feasibility quotas", () => {
     "FEASIBILITY_DOCUMENT",
     "RESET_PASSWORD",
     "CHANGE_PASSWORD",
+    "OPPORTUNITY_CREATE",
+    "ANALYTICS_CONSENT",
   ] as const)
     assert.ok(action.length <= 48, action);
 });

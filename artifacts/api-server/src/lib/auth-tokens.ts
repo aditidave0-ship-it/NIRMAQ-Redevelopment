@@ -12,6 +12,19 @@ const TOKEN_LIFETIME_MS: Record<AuthTokenPurpose, number> = {
   PASSWORD_RESET: 60 * 60 * 1000,
 };
 
+// Prompt J Run 4 follow-up (N2): this cap no longer kills the live
+// code. Five wrong guesses used to make the token unusable, so anyone
+// who knew only a victim's email could burn the code in their inbox —
+// and the per-IP verify budget (100/10 min) let one IP burn 20 victims
+// per 10 minutes. Guessing is now bounded ONLY by the rate limiters
+// (VERIFY_EMAIL: 10 failures / 10 min per account, charged after a wrong
+// code in routes/auth.ts, plus 100 / 10 min per IP up front) — the live
+// code itself survives until expiry or success, and a resend re-sends
+// it. The counter is still incremented on every wrong guess (for audit
+// and for the failure bucket's visibility); it simply no longer gates
+// usability. Keep the constant: it names the scale the counter was
+// designed around, and the integration suite pins the new behaviour
+// against it.
 export const EMAIL_OTP_MAX_ATTEMPTS = 5;
 
 function otpSecret(): string {
@@ -141,11 +154,15 @@ export function isUsableAuthToken(
   expectedPurpose: AuthTokenPurpose,
   now = new Date(),
 ): boolean {
+  // Prompt J Run 4 (N2): failedAttempts no longer gates usability — a
+  // wrong guess must not kill the live code in the owner's inbox (see
+  // EMAIL_OTP_MAX_ATTEMPTS above). The token is usable until it expires
+  // or is consumed; guessing is bounded by the VERIFY_EMAIL rate
+  // limiters, not by this check. The failedAttempts field stays on the
+  // row for audit — it is simply not read here any more.
   return (
     token.purpose === expectedPurpose &&
     token.usedAt === null &&
-    token.expiresAt.getTime() > now.getTime() &&
-    (expectedPurpose !== "EMAIL_VERIFICATION" ||
-      (token.failedAttempts ?? 0) < EMAIL_OTP_MAX_ATTEMPTS)
+    token.expiresAt.getTime() > now.getTime()
   );
 }

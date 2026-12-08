@@ -11,14 +11,21 @@
  * property and supplies the ID (format G-XXXXXXXXXX) as an environment
  * variable. Without it, this module is inert.
  *
- * Why localStorage and not the Phase B ledger: the ledger
- * (artifacts/api-server/src/lib/consent-policy.ts) is server-side only, its
- * only purpose is ENQUIRY_RESPONSE, and no browser endpoint exists to check
- * it. The ledger extension is recorded as follow-up in the addendum pack.
+ * Prompt J Run 4 (H3-1): consent is no longer localStorage-only. Every
+ * choice is also recorded server-side — POST /privacy/consent/analytics
+ * (ledger row for signed-in visitors, server record keyed by the browser
+ * visitor id for anonymous ones) — and the banner / privacy page fetch
+ * the server choice on load and adopt it, so a withdrawal survives the
+ * visitor clearing localStorage. Withdrawing (choice "denied") never
+ * loads the tag; a tag already loaded in this page load is not unloaded
+ * by withdrawing, but no further page load will load it again. The CSP
+ * (H3-2, vercel.json) allows the tag hosts ONLY because this withdrawal
+ * path exists — never widen the CSP without it.
  * Default is deny: no choice stored means no analytics.
  */
 
 const ANALYTICS_CONSENT_KEY = "nirmaq-analytics-consent";
+const ANALYTICS_VISITOR_KEY = "nirmaq-analytics-visitor";
 
 export type AnalyticsConsent = "granted" | "denied";
 
@@ -33,8 +40,71 @@ export function getAnalyticsConsent(): AnalyticsConsent | null {
 }
 
 /**
+ * The browser visitor id: a random UUID kept in localStorage, used ONLY
+ * to key the server-side analytics-consent record for anonymous visitors.
+ * It identifies a browser, not a person — no email or account is attached
+ * to it server-side.
+ */
+export function getAnalyticsVisitorId(): string {
+  try {
+    const existing = window.localStorage.getItem(ANALYTICS_VISITOR_KEY);
+    if (existing) return existing;
+    const id =
+      typeof window.crypto?.randomUUID === "function"
+        ? window.crypto.randomUUID()
+        : `visitor-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    window.localStorage.setItem(ANALYTICS_VISITOR_KEY, id);
+    return id;
+  } catch {
+    return "unknown-visitor";
+  }
+}
+
+/** Record the choice server-side (best-effort — the local gate below applies immediately regardless). */
+export async function recordAnalyticsConsent(
+  value: AnalyticsConsent,
+): Promise<void> {
+  try {
+    await fetch("/api/privacy/consent/analytics", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        visitorId: getAnalyticsVisitorId(),
+        choice: value,
+      }),
+    });
+  } catch {
+    // The server record is best-effort from the browser: the localStorage
+    // gate is what enforces the choice in this browser, and the next page
+    // load re-syncs from the server.
+    return;
+  }
+}
+
+/** The visitor's server-side choice, or null if none is recorded. */
+export async function fetchServerAnalyticsConsent(): Promise<AnalyticsConsent | null> {
+  try {
+    const response = await fetch(
+      `/api/privacy/consent/analytics?visitorId=${encodeURIComponent(getAnalyticsVisitorId())}`,
+      { method: "GET", credentials: "same-origin" },
+    );
+    if (!response.ok) return null;
+    const result = (await response.json()) as { choice?: unknown };
+    return result.choice === "granted" || result.choice === "denied"
+      ? result.choice
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Record the visitor's choice. Accepting triggers initAnalytics(); declining
- * never loads anything and leaves any not-yet-loaded tag unloaded.
+ * never loads anything and leaves any not-yet-loaded tag unloaded. The
+ * choice is stored locally (the enforcement gate) and recorded server-side
+ * (the withdrawal path) — the POST is fire-and-forget so a slow or failed
+ * record never blocks the banner.
  */
 export function setAnalyticsConsent(value: AnalyticsConsent): void {
   try {
@@ -44,6 +114,7 @@ export function setAnalyticsConsent(value: AnalyticsConsent): void {
     // consent. initAnalytics() will refuse to load.
     return;
   }
+  void recordAnalyticsConsent(value);
   if (value === "granted") initAnalytics();
 }
 
