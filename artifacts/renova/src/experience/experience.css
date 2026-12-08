@@ -410,6 +410,10 @@
 .experience-benefits p {
   font-size: 15px;
 }
+/* Section headings are h2 for correct hierarchy; keep the former h3 size. */
+.renova-experience .experience-benefits h2 {
+  font-size: 20px;
+}
 .experience-about {
   display: grid;
   grid-template-columns: 1fr 1fr;

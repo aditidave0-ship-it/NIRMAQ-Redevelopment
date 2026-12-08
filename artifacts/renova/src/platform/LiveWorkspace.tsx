@@ -2786,7 +2786,7 @@ export function LiveWorkspace() {
     <div className="live-workspace workspace-experience">
       <header className="live-header">
         <Link href="/" className="live-logo" aria-label="NIRMAQ home">
-          <img className="live-logo-img" src="/brand/nirmaq-logo-navy.png" alt="" />
+          <img className="live-logo-img" src="/brand/nirmaq-logo-navy.png" alt="" width={720} height={485} decoding="async" />
         </Link>
         {account ? (
           <>

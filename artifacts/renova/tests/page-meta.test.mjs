@@ -74,7 +74,7 @@ test("getPageMeta: the homepage and unknown routes get the site default, never a
 });
 
 test("getCanonicalUrl: one address per route, no trailing slash except the homepage", () => {
-  assert.equal(getCanonicalUrl("/"), "https://nirmaq.in");
+  assert.equal(getCanonicalUrl("/"), "https://nirmaq.in/");
   assert.equal(
     getCanonicalUrl("/societies/documents"),
     "https://nirmaq.in/societies/documents",
@@ -173,6 +173,7 @@ test("prerender substituteMetaHtml: per-route tags replace the shell tags, JSON-
   const shell = [
     "<title>NIRMAQ | Redevelopment, Reimagined</title>",
     '<meta name="description" content="home description" />',
+    '<meta name="robots" content="index, follow" />',
     '<link rel="canonical" href="https://nirmaq.in/" />',
     '<meta property="og:title" content="home" />',
     '<meta property="og:description" content="home" />',
@@ -190,4 +191,32 @@ test("prerender substituteMetaHtml: per-route tags replace the shell tags, JSON-
   assert.match(out, /<meta property="og:url" content="https:\/\/nirmaq\.in\/societies" \/>/);
   assert.ok(out.includes('{"@type":"Organization"}'), "prerender must not touch JSON-LD");
   assert.throws(() => substituteMetaHtml("<title>x</title>", "/societies"), /shell is missing/);
+});
+
+test("robots: legal drafts, workspace, spike and unknown routes are noindex", () => {
+  for (const route of ["/privacy", "/terms", "/grievance", "/platform/live", "/spike/homepage-stage0", "/no-such-page"]) {
+    assert.equal(getPageMeta(route).robots, "noindex, follow", route);
+  }
+  for (const route of ["/", "/societies", "/privacy/request", "/ecosystem/some-profile"]) {
+    assert.equal(getPageMeta(route).robots, "index, follow", route);
+  }
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  for (const route of ["/privacy", "/terms", "/grievance"]) {
+    assert.ok(!locs.includes(`https://nirmaq.in${route}`), `sitemap must not list noindex draft ${route}`);
+  }
+  assert.ok(robots.includes("Disallow: /platform/"));
+  assert.ok(robots.includes("Disallow: /spike/"));
+});
+
+test("descriptions: no stale claims, no duplicates among sitemap routes", () => {
+  const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  const seen = new Map();
+  for (const loc of locs) {
+    const { description } = getPageMeta(new URL(loc).pathname);
+    assert.ok(description.length >= 50, `${loc} description too short`);
+    assert.ok(!seen.has(description), `${loc} duplicates ${seen.get(description)}`);
+    seen.set(description, loc);
+  }
+  assert.ok(!getPageMeta("/societies/intake-form").description.includes("fifteen"));
+  assert.ok(!getPageMeta("/societies/documents").description.includes("verified"));
 });

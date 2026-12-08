@@ -54,7 +54,4 @@
 
 ## Optional
 
-- [Privacy Policy](https://nirmaq.in/privacy)
 - [File a Privacy Request](https://nirmaq.in/privacy/request)
-- [Terms of Use](https://nirmaq.in/terms)
-- [Grievance Redressal](https://nirmaq.in/grievance)

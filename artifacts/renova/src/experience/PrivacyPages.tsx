@@ -52,7 +52,7 @@ function PrivacyDraft() {
   return (
     <div className="experience-benefits">
       <article>
-        <h3>Information NIRMAQ may receive</h3>
+        <h2>Information NIRMAQ may receive</h2>
         <p>
           Depending on how you use the current site, this can include contact
           details and enquiry messages, account and organization details,
@@ -61,7 +61,7 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
-        <h3>Why it is used and who may access it</h3>
+        <h2>Why it is used and who may access it</h2>
         <p>
           Enquiry details are submitted so NIRMAQ can respond to the enquiry.
           Account, profile and property details support the platform features
@@ -71,7 +71,7 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
-        <h3>Storage and retention</h3>
+        <h2>Storage and retention</h2>
         <p>
           Enquiries and platform records are designed to use NIRMAQ&apos;s API
           and PostgreSQL database. Do not submit sensitive documents through a
@@ -83,7 +83,7 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
-        <h3>Privacy contact</h3>
+        <h2>Privacy contact</h2>
         <p>
           <strong>Legal entity:</strong> [OWNER: provide the responsible legal
           entity name]
@@ -94,7 +94,7 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
-        <h3>Before publication</h3>
+        <h2>Before publication</h2>
         <p>
           [INDIAN PRIVACY COUNSEL: review the purposes, legal basis, notice,
           recipients, retention, rights process, security disclosures and
@@ -102,10 +102,12 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
-        <h3>File a privacy request</h3>
+        <h2>File a privacy request</h2>
         <p>
           Ask NIRMAQ to show, correct or delete the personal data it holds about
-          you. <Link href="/privacy/request">File a privacy request →</Link>
+          you. <Link href="/privacy/request">File a privacy request →</Link>{" "}
+          To raise a concern, see{" "}
+          <Link href="/grievance">grievance redressal →</Link>
         </p>
       </article>
     </div>
@@ -116,7 +118,7 @@ function TermsDraft() {
   return (
     <div className="experience-benefits">
       <article>
-        <h3>Draft status</h3>
+        <h2>Draft status</h2>
         <p>
           This placeholder does not establish final service terms, eligibility,
           professional responsibilities, fees, dispute resolution or liability
@@ -124,7 +126,7 @@ function TermsDraft() {
         </p>
       </article>
       <article>
-        <h3>Owner details to provide</h3>
+        <h2>Owner details to provide</h2>
         <p>
           <strong>Legal entity:</strong> [OWNER: provide the entity name and
           registered address]
@@ -135,7 +137,7 @@ function TermsDraft() {
         </p>
       </article>
       <article>
-        <h3>Review required</h3>
+        <h2>Review required</h2>
         <p>
           [INDIAN COUNSEL: prepare and review terms covering platform roles,
           user submissions, third-party professionals, fees if any, account
@@ -150,7 +152,7 @@ function GrievanceDraft() {
   return (
     <div className="experience-benefits">
       <article>
-        <h3>Details required before this is active</h3>
+        <h2>Details required before this is active</h2>
         <p>
           <strong>Responsible legal entity:</strong> [OWNER: provide entity
           name]
@@ -168,7 +170,7 @@ function GrievanceDraft() {
         </p>
       </article>
       <article>
-        <h3>Review required</h3>
+        <h2>Review required</h2>
         <p>
           [INDIAN PRIVACY COUNSEL: confirm the applicable grievance process,
           response periods, escalation details and required public disclosures.]

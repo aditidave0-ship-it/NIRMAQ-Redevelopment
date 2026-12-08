@@ -125,6 +125,9 @@ function Logo({ variant = "navy" }: { variant?: "navy" | "ivory" }) {
         }
         alt=""
         aria-hidden="true"
+        width={720}
+        height={353}
+        decoding="async"
       />
       <span className="brand-name">{BRAND_NAME}</span>
     </Link>
@@ -1365,8 +1368,8 @@ const publicPageMap: Record<string, PublicPageData> = {
         detail: "How specialists protected quality and process.",
       },
     ],
-    ctaLabel: "Explore completed projects",
-    ctaHref: "/projects/completed",
+    ctaLabel: "See how NIRMAQ works",
+    ctaHref: "/societies/how-it-works",
   },
   "/about": {
     eyebrow: "About NIRMAQ",
@@ -2450,7 +2453,7 @@ function PublicPage({ page }: { page: PublicPageData }) {
         <div className="experience-benefits">
           {page.highlights.map((item) => (
             <article key={item.title}>
-              <h3>{item.title}</h3>
+              <h2>{item.title}</h2>
               <p>{item.detail}</p>
               {item.href && <Link href={item.href}>Read {item.title} →</Link>}
             </article>
@@ -2519,6 +2522,7 @@ function Router() {
     const meta = getPageMeta(pathname);
     const canonicalUrl = getCanonicalUrl(pathname);
     document.title = meta.title;
+    setMetaTag("name", "robots", meta.robots ?? "index, follow");
     const description = document.querySelector('meta[name="description"]');
     if (description) description.setAttribute("content", meta.description);
     const canonical = document.querySelector('link[rel="canonical"]');

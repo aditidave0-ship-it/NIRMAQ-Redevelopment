@@ -5,11 +5,17 @@
 # submission form — being crawlable by these bots is the only route in.
 User-agent: *
 Allow: /
+Disallow: /platform/
+Disallow: /spike/
 
 User-agent: OAI-SearchBot
 Allow: /
+Disallow: /platform/
+Disallow: /spike/
 
 User-agent: ChatGPT-User
 Allow: /
+Disallow: /platform/
+Disallow: /spike/
 
 Sitemap: https://nirmaq.in/sitemap.xml
