@@ -693,6 +693,7 @@ export function FeasibilityDashboardPage() {
                 />
                 NIRMAQ may contact our society about this enquiry.
               </label>
+              <Link href="/privacy">Read the Privacy Notice</Link>.
             </section>
 
             {sentReference ? (

@@ -208,7 +208,9 @@ export async function createSession(
   response.cookie(SESSION_COOKIE, rawToken, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure:
+      process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "production",
     maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000,
     path: "/",
   });
@@ -278,7 +280,9 @@ export async function clearSession(
   response.clearCookie(SESSION_COOKIE, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure:
+      process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "production",
     path: "/",
   });
 }

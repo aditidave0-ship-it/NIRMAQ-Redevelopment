@@ -327,6 +327,8 @@ async function societyIdForOrganization(
 }
 
 async function requestRecord(id: string) {
+  // Malformed IDs are a 404, not a Postgres uuid-cast 500.
+  if (!z.string().uuid().safeParse(id).success) return null;
   const [item] = await getDb()
     .select()
     .from(feasibilityRequests)

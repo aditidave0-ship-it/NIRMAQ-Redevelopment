@@ -11,7 +11,19 @@ router.get(
   async (_req, res, next) => {
     try {
       return res.json({
-        jobs: await getDb().select().from(enquiryEmailJobs).limit(100),
+        jobs: await getDb()
+          .select({
+            id: enquiryEmailJobs.id,
+            enquiryId: enquiryEmailJobs.enquiryId,
+            kind: enquiryEmailJobs.kind,
+            status: enquiryEmailJobs.status,
+            attemptCount: enquiryEmailJobs.attemptCount,
+            nextAttemptAt: enquiryEmailJobs.nextAttemptAt,
+            createdAt: enquiryEmailJobs.createdAt,
+            updatedAt: enquiryEmailJobs.updatedAt,
+          })
+          .from(enquiryEmailJobs)
+          .limit(100),
         notice: "ACCEPTED means provider acceptance, not inbox delivery.",
       });
     } catch (e) {

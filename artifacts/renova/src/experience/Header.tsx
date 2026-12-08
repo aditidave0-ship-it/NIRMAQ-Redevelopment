@@ -74,6 +74,7 @@ export function ExperienceFooter() {
           <h2 className="experience-footer-heading">Knowledge</h2>
           <Link href="/knowledge-centre/dcpr-2034">DCPR 2034 guide</Link>
           <Link href="/societies/documents">Documents checklist</Link>
+          <Link href="/privacy/request">Privacy requests</Link>
           <Link href="/knowledge-centre">
             Full knowledge centre on nirmaq.in
           </Link>

@@ -380,3 +380,16 @@
   }
   .live-profile-preview p{grid-template-columns:1fr;gap:4px}.live-nested-heading{align-items:flex-start;flex-direction:column}
 }
+
+.live-skip {
+  position: absolute;
+  left: 10px;
+  top: -100px;
+  padding: 10px;
+  background: #141d39;
+  color: #fff;
+  z-index: 40;
+}
+.live-skip:focus {
+  top: 8px;
+}
