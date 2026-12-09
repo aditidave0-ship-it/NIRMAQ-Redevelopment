@@ -51,6 +51,10 @@ export default defineConfig(async ({ isSsrBuild }) => ({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
+    // Never ship source maps to production: they hand visitors the
+    // original source. Explicit false (the Vite default) so a future
+    // config change cannot silently start exposing them.
+    sourcemap: false,
     // The SSR build (src/entry-server.tsx -> dist/server) exists only so
     // scripts/prerender-meta.mjs can bake real page content into the
     // static HTML. It is never deployed (Vercel outputDirectory is

@@ -391,7 +391,10 @@ test("public registration stays closed without both release flags", async () => 
       },
     );
     assert.equal(forgotResponse.status, 503);
-    const forgotBody = await forgotResponse.json();
+    const forgotBody = (await forgotResponse.json()) as Record<
+      string,
+      unknown
+    >;
     assert.equal(
       forgotBody.error,
       "Account email verification is not configured yet",
