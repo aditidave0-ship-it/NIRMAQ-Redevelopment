@@ -137,7 +137,12 @@ export function ContactForm() {
           minLength={3}
           maxLength={160}
           defaultValue={
-            new URLSearchParams(window.location.search).get("subject") ?? ""
+            // Guarded for build-time prerendering, where there is no window;
+            // in the browser the ?subject= prefill behaves exactly as before.
+            typeof window === "undefined"
+              ? ""
+              : (new URLSearchParams(window.location.search).get("subject") ??
+                "")
           }
         />
       </label>
