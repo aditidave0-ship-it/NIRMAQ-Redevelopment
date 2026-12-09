@@ -22,12 +22,18 @@ configuration returns no backup feature at all:
   `docs/migration-reconciliation.md:71`; "take provider snapshot/backup",
   `docs/domain-independent-milestone.md:15`) — expectations, not configured
   features.
-- `lib/db/scripts/` holds exactly two operator scripts, both read-only or
-  migration-only: `preflight-production.mjs` (read-only ledger + schema
-  check, see §4) and `migrate-production.mjs` (applies the Drizzle journal;
-  manual-only, never run by a build or deploy).
-- `artifacts/renova/vercel.json` has rewrites only. No backup, retention or
-  recovery setting exists in any Vercel config in the repo.
+- `lib/db/scripts/` holds operator scripts (preflight, migrate-production,
+  provision-first-admin, prune-rate-limits, plus tests). None is a backup
+  script; none runs from a build or deploy.
+- `artifacts/renova/vercel.json` has rewrites, security/cache headers and a
+  prune cron. No backup, retention or recovery setting exists in any Vercel
+  config in the repo.
+- **Vercel Blob documents are outside this backup story.** Feasibility
+  uploads are private Blobs referenced by `storage_key` rows. A database
+  restore without the matching Blobs (or vice versa) leaves dangling
+  references. Blob durability is provider-managed and **unverified**; state
+  it that way until checked. (Refreshed 9 Dec 2026; readyz narrative below
+  is historical — readyz returned ready and enquiries saved from 29 Nov.)
 
 **Verdict: no backup/recovery is configured in the repo. Do not assert that
 Neon point-in-time recovery (PITR) exists for this project.**
@@ -244,3 +250,20 @@ verification is not.
   `CAN'T TELL` until the owner step is cleared.
 - Do not disconnect/reconnect the Neon–Vercel integration to "fix" backup
   access: it could rotate the environment variables and break production.
+
+
+## 6. Application rollback (added 9 Dec 2026)
+
+Code rollback is separate from database recovery:
+
+1. In Vercel, promote the previous known-good deployment for **both**
+   projects — `renova` (frontend) and `api-server` (API) — API first if the
+   bad release changed the API contract, frontend first otherwise.
+2. If the bad release changed env vars, restore the previous values in the
+   same project settings before promoting; never paste values into chat.
+3. Verify: homepage loads, `GET /api/readyz` returns ready, one read-only
+   journey (feasibility check) works. Do not submit test enquiries to
+   production without owner approval.
+4. Database: prefer forward correction. Migrations are forward-only and
+   additive so far; never drop populated tables to roll back. A PITR/branch
+   restore follows §3 and needs explicit owner approval.

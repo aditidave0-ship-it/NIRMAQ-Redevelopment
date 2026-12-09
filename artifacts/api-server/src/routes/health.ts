@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { HealthCheckResponse } from "@workspace/api-zod";
 import { sql } from "drizzle-orm";
 import { requireDb } from "@workspace/db";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -49,7 +50,11 @@ router.get("/readyz", async (_req, res) => {
       ),
     );
     res.json({ status: "ready" });
-  } catch {
+  } catch (error) {
+    logger.warn(
+      { errName: (error as Error)?.name },
+      "Readiness check failed; database is not ready",
+    );
     res
       .status(503)
       .json({ status: "unavailable", error: "Database is not ready" });

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
 import express, { Router, type IRouter } from "express";
-import { get, put } from "@vercel/blob";
+import { del, get, put } from "@vercel/blob";
 import { z } from "@workspace/api-zod";
 import { and, asc, count, desc, eq, inArray, lt, ne } from "drizzle-orm";
 import {
@@ -816,6 +816,9 @@ router.post(
         await finaliseFeasibilityDocumentSlot(getDb(), slot.id);
       } catch (error) {
         await discardFeasibilityDocumentSlot(getDb(), slot.id);
+        // The Blob was already stored; delete it so a failed finalise does
+        // not leave an unreferenced private document behind.
+        await del(storageKey).catch(() => undefined);
         throw error;
       }
       const document = { id: slot.id, fileName };
