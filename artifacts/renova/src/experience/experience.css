@@ -547,7 +547,10 @@
   grid-template-columns: 1.4fr 1fr 1fr 1fr;
   gap: 32px;
 }
-.experience-footer-heading {
+/* Specificity must beat `.renova-experience h2` (ink on ivory), otherwise
+   the footer headings render ink-on-navy and fail contrast. */
+.renova-experience .experience-footer-heading,
+.experience-footer .experience-footer-heading {
   font-family: "Playfair Display", Georgia, serif;
   font-size: 15px;
   letter-spacing: 0.14em;
@@ -1810,7 +1813,7 @@
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.14em;
-  color: #a8842c;
+  color: #7a5c1e;
   margin-right: 12px;
 }
 .experience-dashboard-section {
@@ -1860,7 +1863,8 @@
 .experience-feasibility-dashboard input:focus,
 .experience-feasibility-dashboard select:focus,
 .experience-feasibility-dashboard textarea:focus {
-  outline: none;
+  outline: 3px solid #456caa;
+  outline-offset: 2px;
   border-bottom: 2px solid #141d39;
   box-shadow: none;
 }

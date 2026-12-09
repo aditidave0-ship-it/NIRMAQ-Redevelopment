@@ -63,6 +63,20 @@ test("feasibility package enquiries retain the selected package", () => {
   }
 });
 
+test("honeypot field must stay empty", () => {
+  assert.equal(
+    enquirySchema.safeParse({ ...validEnquiry, website: "" }).success,
+    true,
+  );
+  assert.equal(
+    enquirySchema.safeParse({
+      ...validEnquiry,
+      website: "https://spam.example",
+    }).success,
+    false,
+  );
+});
+
 test("unknown enquiry sources are rejected", () => {
   const result = enquirySchema.safeParse({
     ...validEnquiry,

@@ -611,6 +611,7 @@ export function IntakeFormPage() {
                 />
                 I confirm I am 18 or older, and I agree NIRMAQ may contact our society about this enquiry.
               </label>
+              <Link href="/privacy">Read the Privacy Notice</Link>.
             </section>
 
             {submitError && (

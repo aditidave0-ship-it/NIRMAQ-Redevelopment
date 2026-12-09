@@ -598,68 +598,22 @@ const stakeholderCards = [
   },
 ];
 
-const featuredOpportunities = [
-  {
-    status: "Ready to explore",
-    name: "Ashirwad CHS",
-    location: "Andheri West",
-    detail:
-      "A resident-led opportunity seeking a transparent redevelopment partner.",
-    age: "42 yrs",
-    homes: "96",
-    area: "1.8 acres",
-    scale: "₹80–120 Cr",
-  },
-  {
-    status: "Shortlisting",
-    name: "Shantivan Cooperative",
-    location: "Chembur",
-    detail:
-      "Large-format society with a clear committee mandate and strong connectivity.",
-    age: "38 yrs",
-    homes: "144",
-    area: "2.4 acres",
-    scale: "₹120–180 Cr",
-  },
-  {
-    status: "New opportunity",
-    name: "Sea Breeze Apartments",
-    location: "Bandra East",
-    detail:
-      "An established community looking for a capable PMC to begin feasibility.",
-    age: "51 yrs",
-    homes: "58",
-    area: "0.9 acres",
-    scale: "₹45–70 Cr",
-  },
-  {
-    status: "Open for proposals",
-    name: "Navjeevan Nagar",
-    location: "Vikhroli",
-    detail:
-      "A high-potential opportunity near major transit and employment corridors.",
-    age: "34 yrs",
-    homes: "212",
-    area: "3.1 acres",
-    scale: "₹180–260 Cr",
-  },
-];
 
 const trustBenefits = [
   {
     title: "Clear Profile Status",
     detail:
-      "Public profiles and NIRMAQ-verified organizations are labelled distinctly, so provenance stays visible.",
+      "Public profiles are labelled as public profiles, so provenance stays visible. A listing is not a NIRMAQ verification or endorsement.",
     icon: ShieldCheck,
   },
   {
-    title: "Accelerated Timelines",
+    title: "Clearer Timelines",
     detail:
-      "Structured requirements and milestone tracking reduce avoidable delays.",
+      "Structured requirements and milestone tracking help committees see the next step.",
     icon: Zap,
   },
   {
-    title: "Absolute Transparency",
+    title: "Transparent Context",
     detail:
       "Clear context, project details and expectations support better decisions.",
     icon: Eye,
@@ -812,13 +766,26 @@ const publicPageMap: Record<string, PublicPageData> = {
   },
   "/projects/current": {
     eyebrow: "Current opportunities",
-    title: "Verified opportunities ready for the next conversation.",
+    title: "Society opportunities ready for the next conversation.",
     intro:
       "Review active society requirements with clear location, scale, project stage and professional needs.",
-    highlights: featuredOpportunities.map((item) => ({
-      title: item.name + " · " + item.location,
-      detail: item.detail + " Indicative scale: " + item.scale + ".",
-    })),
+    highlights: [
+      {
+        title: "Society-approved listings only",
+        detail:
+          "An opportunity appears here only after the society has approved publication. Illustrative or unverified listings are not shown as live opportunities.",
+      },
+      {
+        title: "No public opportunities listed yet",
+        detail:
+          "NIRMAQ is onboarding societies privately. Public listings will show location, stage and professional needs once approved.",
+      },
+      {
+        title: "Start with a structured requirement",
+        detail:
+          "Committees can post a society requirement for NIRMAQ team review before any public listing.",
+      },
+    ],
     ctaLabel: "Post a society requirement",
     ctaHref: "/assessment",
   },
@@ -897,7 +864,7 @@ const publicPageMap: Record<string, PublicPageData> = {
     eyebrow: "For housing societies",
     title: "Make the first redevelopment decision with confidence.",
     intro:
-      "NIRMAQ helps committees understand potential, organise requirements and connect with verified developers and specialists.",
+      "NIRMAQ helps committees understand potential, organise requirements and connect with developers and specialists.",
     highlights: [
       {
         title: "Clear first step",
@@ -905,7 +872,7 @@ const publicPageMap: Record<string, PublicPageData> = {
           "Post your society requirement in a structured, private format.",
       },
       {
-        title: "Verified connections",
+        title: "Introductions with context",
         detail:
           "Meet developers, PMCs, architects and advisors suited to your stage.",
       },
@@ -965,7 +932,7 @@ const publicPageMap: Record<string, PublicPageData> = {
       {
         title: "Credible presence",
         detail:
-          "Present capabilities, experience and project fit within a verified network.",
+          "Present capabilities, experience and project fit within a structured network.",
       },
     ],
     ctaLabel: "Register as a developer",
@@ -1129,7 +1096,7 @@ const publicPageMap: Record<string, PublicPageData> = {
   },
   "/join/developer": {
     eyebrow: "Developer registration",
-    title: "Build your verified NIRMAQ developer profile.",
+    title: "Build your NIRMAQ developer profile.",
     intro:
       "Share your organisation, experience, preferred locations, project scale and redevelopment capabilities.",
     highlights: [
@@ -1316,7 +1283,7 @@ const publicPageMap: Record<string, PublicPageData> = {
           "Verify guarantees, insurance, default provisions and reporting.",
       },
     ],
-    ctaLabel: "Find verified developers",
+    ctaLabel: "Explore developers",
     ctaHref: "/developers",
   },
   "/knowledge-centre/faqs": {
@@ -1454,13 +1421,20 @@ function ProjectsDirectory() {
     projectTabs.find((tab) => tab.href === pathname)?.stage || "all";
   const [search, setSearch] = useState("");
   const isActiveListing = activeStage === "all" || activeStage === "current";
-  const visibleProjects = isActiveListing
-    ? featuredOpportunities.filter((item) =>
-        (item.name + " " + item.location + " " + item.status)
-          .toLowerCase()
-          .includes(search.toLowerCase()),
-      )
-    : [];
+  // Only society-approved real opportunities may be listed here. There are
+  // no approved public listings yet, so the directory shows its empty
+  // state rather than illustrative societies presented as live projects.
+  const visibleProjects: Array<{
+    status: string;
+    name: string;
+    location: string;
+    detail: string;
+    age: string;
+    homes: string;
+    area: string;
+    scale: string;
+  }> = [];
+  void isActiveListing;
 
   return (
     <div className="marketing-site public-content-page renova-public-experience working-page">
@@ -1471,7 +1445,7 @@ function ProjectsDirectory() {
             <p>NIRMAQ project directory</p>
             <h1>Explore redevelopment opportunities.</h1>
             <span>
-              Search verified society opportunities and follow projects through
+              Search society opportunities and follow projects through
               every stage of redevelopment.
             </span>
           </div>
@@ -1554,7 +1528,7 @@ function ProjectsDirectory() {
               <p>
                 {search
                   ? "Try another society name, locality or status."
-                  : "New verified opportunities will appear here after society approval."}
+                  : "New society-approved opportunities will appear here after society approval."}
               </p>
               {search ? (
                 <button type="button" onClick={() => setSearch("")}>
@@ -2096,7 +2070,7 @@ const registrationCopy: Record<
 > = {
   Developer: {
     eyebrow: "Developer registration",
-    title: "Join NIRMAQ as a verified developer.",
+    title: "Join NIRMAQ as a developer.",
     detail:
       "Tell us about your organisation, redevelopment experience and preferred opportunities.",
   },
@@ -2139,6 +2113,7 @@ function NetworkRegistrationPage({
     interest: role === "Contact" ? "Housing Society" : role,
     message: "",
     consent: false,
+    website: "",
   });
   const setField = (key: keyof typeof form, value: string | boolean) =>
     setForm((current) => ({ ...current, [key]: value }));
@@ -2161,6 +2136,7 @@ function NetworkRegistrationPage({
           experienceYears: role === "Contact" ? null : Number(form.experience),
           message: form.message,
           consent: form.consent,
+          website: form.website,
         }),
       });
       const result = await response.json().catch(() => null);
@@ -2323,6 +2299,20 @@ function NetworkRegistrationPage({
                 placeholder="Tell us about your projects, requirement or the opportunity you are looking for."
               />
             </label>
+            {/* Honeypot: hidden from people, filled only by bots. */}
+            <div aria-hidden="true" style={{ display: "none" }}>
+              <label>
+                Website
+                <input
+                  value={form.website}
+                  onChange={(event) =>
+                    setField("website", event.target.value)
+                  }
+                  tabIndex={-1}
+                  autoComplete="off"
+                />
+              </label>
+            </div>
             <label className="working-consent working-field-wide">
               <input
                 required

@@ -2784,6 +2784,9 @@ export function LiveWorkspace() {
   ) : null;
   return (
     <div className="live-workspace workspace-experience">
+      <a className="live-skip" href="#main-content">
+        Skip to content
+      </a>
       <header className="live-header">
         <Link href="/" className="live-logo" aria-label="NIRMAQ home">
           <img className="live-logo-img" src="/brand/nirmaq-logo-navy.png" alt="" width={720} height={485} decoding="async" />

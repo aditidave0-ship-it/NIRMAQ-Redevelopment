@@ -78,6 +78,7 @@ export function ExperienceFooter() {
           <Link href="/regulations">Regulations</Link>
           <Link href="/knowledge-centre/faqs">FAQs</Link>
           <Link href="/societies/documents">Documents checklist</Link>
+          <Link href="/privacy/request">Privacy requests</Link>
           <Link href="/knowledge-centre">
             Full knowledge centre on nirmaq.in
           </Link>

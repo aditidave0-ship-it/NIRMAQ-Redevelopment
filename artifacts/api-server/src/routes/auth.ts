@@ -1065,7 +1065,9 @@ router.post("/auth/reset-password", async (request, response, next) => {
     response.clearCookie("renova_session", {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure:
+      process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "production",
       path: "/",
     });
     return response.json({

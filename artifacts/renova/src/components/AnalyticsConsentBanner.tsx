@@ -85,8 +85,9 @@ export function AnalyticsConsentBanner() {
       }}
     >
       <p style={{ margin: 0, fontSize: 14, lineHeight: 1.6, flex: "1 1 280px" }}>
-        NIRMAQ uses Google Analytics to understand which pages visitors find
-        useful. Analytics only runs if you accept — declining changes nothing.
+        NIRMAQ would use Google Analytics to understand which pages visitors
+        find useful. Analytics only runs if you accept — declining changes
+        nothing.
       </p>
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         <button
@@ -101,7 +102,7 @@ export function AnalyticsConsentBanner() {
         </button>
         <button
           type="button"
-          className="experience-text-link"
+          className="experience-button"
           onClick={() => {
             setAnalyticsConsent("denied");
             setVisible(false);

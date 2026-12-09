@@ -6,6 +6,11 @@
 # `git add` could have committed a live key. This closes that gap.
 .env
 .env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+service-account*.json
 
 # compiled output
 dist
