@@ -2,13 +2,21 @@
  * prerender-meta.mjs — build-time per-route metadata for the NIRMAQ SPA.
  *
  * The site is a single-page app: vite build emits one dist/public/index.html
- * shell. Crawlers that do not run JavaScript (WhatsApp, LinkedIn, and any
- * indexer that reads raw HTML) see only that shell's homepage tags.
- * This script runs AFTER `vite build` and writes one static HTML file per
- * sitemap route — dist/public/<route>/index.html — with that route's title,
- * description, canonical URL, and Open Graph / Twitter tags substituted
- * into the shell. Vercel serves a matching static file before the
- * /(.*) -> /index.html rewrite, so /societies serves the societies tags.
+ * shell. Crawlers that do not run JavaScript (ChatGPT link fetch,
+ * OAI-SearchBot, GPTBot, Google/Bing indexers, WhatsApp, LinkedIn) see
+ * only that shell — title/meta tags and an empty <div id="root"></div>,
+ * no page content at all. That is why ChatGPT could fetch nirmaq.in
+ * links yet "not catch" them (owner report, 10 Dec 2026).
+ * This script runs AFTER `vite build` and the SSR build
+ * (`vite build --ssr src/entry-server.tsx`) and writes one static HTML
+ * file per public route — dist/public/<route>/index.html — with that
+ * route's title, description, canonical URL, and Open Graph / Twitter
+ * tags substituted into the shell AND the route's real React content
+ * server-rendered into #root. Vercel serves a matching static file
+ * before the /(.*) -> /index.html rewrite, so /societies serves the
+ * societies tags and body. The client entry still uses
+ * createRoot().render(), which replaces the prerendered markup with the
+ * live app — no hydration, so no mismatch risk.
  *
  * No new dependencies. Route list comes from public/sitemap.xml (the same
  * list Google is given); metadata comes from src/experience/page-meta.ts
@@ -96,6 +104,25 @@ export function substituteMetaHtml(shell, pathname) {
   return html;
 }
 
+/**
+ * Bake server-rendered body HTML into the shell's #root.
+ * Exported for tests. Fails loudly if the shell's empty root div is
+ * absent or the rendered body is empty — shipping a shell-only page
+ * silently is exactly the bug this prerender exists to fix.
+ */
+export function injectBodyHtml(shell, bodyHtml, pathname) {
+  if (!bodyHtml || bodyHtml.trim().length === 0) {
+    throw new Error(`prerender: empty rendered body for ${pathname}`);
+  }
+  if (!shell.includes('<div id="root"></div>')) {
+    throw new Error('prerender: shell is missing <div id="root"></div>');
+  }
+  return shell.replace(
+    '<div id="root"></div>',
+    `<div id="root">${bodyHtml}</div>`,
+  );
+}
+
 /** Route pathnames from public/sitemap.xml — the same list Google is given. */
 export function sitemapRoutes() {
   const sitemap = readFileSync(join(root, "public", "sitemap.xml"), "utf8");
@@ -104,20 +131,50 @@ export function sitemapRoutes() {
   return locs.map((loc) => new URL(loc).pathname);
 }
 
-function main() {
+async function main() {
   const shell = readFileSync(shellPath, "utf8");
+  // The SSR bundle is imported dynamically so the test suite can import
+  // this module (for substituteMetaHtml / injectBodyHtml) before any
+  // build exists.
+  const serverEntryPath = join(root, "dist", "server", "entry-server.js");
+  let serverEntry;
+  try {
+    serverEntry = await import(serverEntryPath);
+  } catch (error) {
+    throw new Error(
+      `prerender: cannot load ${serverEntryPath} — run the SSR build first ` +
+        `(vite build --ssr src/entry-server.tsx --outDir dist/server). ` +
+        `Original error: ${error.message}`,
+    );
+  }
+  const { render, ecosystemProfileRoutes } = serverEntry;
   // Noindex legal drafts are out of the sitemap but still prerendered,
   // so crawlers see their own tags (and the noindex) without JavaScript.
+  // Ecosystem profiles are indexable static directory entries that are
+  // not in the sitemap; they prerender from the same static data the
+  // directory page uses — no API fetch, no stale/fake data.
   const routes = [
-    ...new Set([...sitemapRoutes(), "/privacy", "/terms", "/grievance"]),
+    ...new Set([
+      ...sitemapRoutes(),
+      "/privacy",
+      "/terms",
+      "/grievance",
+      ...ecosystemProfileRoutes,
+    ]),
   ];
   for (const route of routes) {
     const outDir = route === "/" ? distDir : join(distDir, route.slice(1));
     mkdirSync(outDir, { recursive: true });
-    writeFileSync(join(outDir, "index.html"), substituteMetaHtml(shell, route));
+    const html = injectBodyHtml(
+      substituteMetaHtml(shell, route),
+      render(route),
+      route,
+    );
+    writeFileSync(join(outDir, "index.html"), html);
   }
-  // 404 page: same shell, noindex, homepage canonical. See the header note:
-  // this file alone does not change the HTTP status of unknown paths.
+  // 404 page: noindex, homepage canonical, real not-found body. See the
+  // header note: this file alone does not change the HTTP status of
+  // unknown paths while the SPA rewrite stands.
   let notFound = substituteMetaHtml(shell, "/");
   notFound = replaceTitle(notFound, "NIRMAQ | Page Not Found");
   notFound = replaceMeta(notFound, "name", "description", SITE_DESCRIPTION);
@@ -125,20 +182,25 @@ function main() {
     throw new Error('prerender: shell is missing <meta name="robots">');
   }
   notFound = replaceMeta(notFound, "name", "robots", "noindex, follow");
+  notFound = injectBodyHtml(notFound, render("/404"), "/404");
   writeFileSync(join(distDir, "404.html"), notFound);
   // eslint-disable-next-line no-console
   console.log(
-    `prerender-meta: wrote ${routes.length} route pages + 404.html into ${distDir}`,
+    `prerender-meta: wrote ${routes.length} route pages + 404.html ` +
+      `(meta + prerendered body) into ${distDir}`,
   );
 }
 
 // Run only when executed directly (e.g. `node scripts/prerender-meta.mjs`
 // from the build script). Importing this module from the test suite must NOT
 // run main(): there is no dist/ yet at test time, and the tests only need
-// substituteMetaHtml / sitemapRoutes.
+// substituteMetaHtml / injectBodyHtml / sitemapRoutes.
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  main();
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }

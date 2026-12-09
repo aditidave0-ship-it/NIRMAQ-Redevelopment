@@ -15,7 +15,7 @@ if (Number.isNaN(port) || port <= 0) {
 
 const basePath = process.env.BASE_PATH ?? '/';
 
-export default defineConfig({
+export default defineConfig(async ({ isSsrBuild }) => ({
   base: basePath,
   plugins: [
     react(),
@@ -51,6 +51,11 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
+    // The SSR build (src/entry-server.tsx -> dist/server) exists only so
+    // scripts/prerender-meta.mjs can bake real page content into the
+    // static HTML. It is never deployed (Vercel outputDirectory is
+    // dist/public), so don't copy public/ assets into it.
+    copyPublicDir: !isSsrBuild,
   },
   server: {
     port,
@@ -72,4 +77,4 @@ export default defineConfig({
     host: '0.0.0.0',
     allowedHosts: true,
   },
-});
+}));
