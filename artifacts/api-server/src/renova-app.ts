@@ -118,7 +118,9 @@ const notFound: RequestHandler = (req, res) => {
 };
 
 const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
-  const status = typeof error?.status === "number" ? error.status : 500;
+  if (res.headersSent) return;
+  const rawStatus = typeof error?.status === "number" ? error.status : 500;
+  const status = Math.min(599, Math.max(400, Math.trunc(rawStatus)));
   const isValidationError = error?.name === "ZodError";
   const isConfigurationUnavailable =
     error?.code === "EMAIL_DELIVERY_UNAVAILABLE" ||
@@ -127,7 +129,17 @@ const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   const responseStatus = isValidationError ? 400 : status;
 
   if (responseStatus >= 500) {
-    req.log?.error({ statusCode: responseStatus }, "API request failed; sensitive details withheld");
+    req.log?.error(
+      {
+        statusCode: responseStatus,
+        errName: error?.name,
+        errCode: error?.code,
+        method: req.method,
+        path: req.path,
+        reqId: req.id,
+      },
+      "API request failed; sensitive details withheld",
+    );
   }
 
   // Prompt J Run 3 (headers on parser errors) — belt and braces with the
@@ -148,7 +160,10 @@ const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
             ? "Database is not configured"
             : responseStatus >= 500
               ? "Internal server error"
-              : error?.message || "Invalid request",
+              : error instanceof SyntaxError
+                ? "Invalid request body"
+                : error?.message || "Invalid request",
+    ...(req.id ? { requestId: req.id } : {}),
     ...(isValidationError && Array.isArray(error?.issues)
       ? {
           issues: error.issues.map(

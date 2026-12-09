@@ -21,6 +21,24 @@ import {
 const router: IRouter = Router();
 const optionalText = (max: number) =>
   z.string().trim().max(max).nullable().optional();
+// Profile URLs are rendered as public hrefs/img sources. Require https so a
+// stored javascript:/data:/http: URL can never reach the marketplace page
+// (defence in depth alongside React escaping).
+export const httpsUrl = (max: number) =>
+  z
+    .string()
+    .trim()
+    .url()
+    .max(max)
+    .refine((value) => {
+      try {
+        return new URL(value).protocol === "https:";
+      } catch {
+        return false;
+      }
+    }, "URL must use https")
+    .nullable()
+    .optional();
 const stringList = z
   .array(z.string().trim().min(1).max(160))
   .max(30)
@@ -76,9 +94,9 @@ const societySchema = commonSchema.extend({
   description: optionalText(5000),
 });
 const developerSchema = commonSchema.extend({
-  logoUrl: z.string().trim().url().max(1000).nullable().optional(),
+  logoUrl: httpsUrl(1000),
   description: optionalText(5000),
-  website: z.string().trim().url().max(500).nullable().optional(),
+  website: httpsUrl(500),
   publicEmail: z.string().trim().email().max(320).nullable().optional(),
   publicPhone: optionalText(40),
   officeLocation: optionalText(220),
@@ -89,9 +107,9 @@ const developerSchema = commonSchema.extend({
   credentials: credentialSchema,
 });
 const pmcSchema = commonSchema.extend({
-  logoUrl: z.string().trim().url().max(1000).nullable().optional(),
+  logoUrl: httpsUrl(1000),
   description: optionalText(5000),
-  website: z.string().trim().url().max(500).nullable().optional(),
+  website: httpsUrl(500),
   publicEmail: z.string().trim().email().max(320).nullable().optional(),
   publicPhone: optionalText(40),
   officeLocation: optionalText(220),
@@ -114,7 +132,7 @@ const professionalSchema = commonSchema.extend({
   description: optionalText(5000),
   publicEmail: z.string().trim().email().max(320).nullable().optional(),
   publicPhone: optionalText(40),
-  website: z.string().trim().url().max(500).nullable().optional(),
+  website: httpsUrl(500),
   services: stringList,
   credentials: credentialSchema,
 });

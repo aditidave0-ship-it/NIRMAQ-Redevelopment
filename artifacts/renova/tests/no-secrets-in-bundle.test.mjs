@@ -9,9 +9,10 @@
 // deliberately quoted-string-only (`"re_..."`, `"sk-..."`): an unquoted
 // `re_` / `sk-` match in minified code is usually an identifier, not a key,
 // while a real inlined key always appears as a string literal. A `VITE_`
-// hit fails outright: no VITE_ variable is expected in the bundle at all
-// (the only one in source, VITE_RENOVA_LIVE_WORKSPACE, is a boolean flag
-// that Vite inlines as a value, so its name never reaches the bundle).
+// hit fails outright: no VITE_ variable name is expected in the bundle at
+// all (the ones in source — the VITE_RENOVA_LIVE_WORKSPACE boolean flag and
+// the public VITE_GA4_MEASUREMENT_ID analytics ID — are inlined by Vite as
+// values, so their names never reach the bundle; neither is a secret).
 //
 // If this test ever fails, do NOT just delete the string: a key that was
 // committed must be rotated in its provider's dashboard first (gist

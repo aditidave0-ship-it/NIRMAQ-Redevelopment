@@ -118,7 +118,8 @@ test("a forced server error returns a generic message, never a stack trace", asy
     body: Record<string, unknown>;
   };
   assert.equal(status, 500);
-  assert.deepEqual(body, { error: "Internal server error" });
+  assert.equal(body.error, "Internal server error");
+  assert.ok(body.requestId, "error body carries a request id");
   assert.equal("stack" in body, false);
 });
 
@@ -262,7 +263,8 @@ test("an oversized request body is rejected generically, not with a stack trace"
     );
     assert.equal(response.status, 413);
     const body = (await response.json()) as Record<string, unknown>;
-    assert.deepEqual(body, { error: "Request body is too large" });
+    assert.equal(body.error, "Request body is too large");
+    assert.ok(body.requestId, "error body carries a request id");
     assert.equal("stack" in body, false);
   } finally {
     await new Promise<void>((resolve, reject) =>
@@ -389,9 +391,12 @@ test("public registration stays closed without both release flags", async () => 
       },
     );
     assert.equal(forgotResponse.status, 503);
-    assert.deepEqual(await forgotResponse.json(), {
-      error: "Account email verification is not configured yet",
-    });
+    const forgotBody = await forgotResponse.json();
+    assert.equal(
+      forgotBody.error,
+      "Account email verification is not configured yet",
+    );
+    assert.ok(forgotBody.requestId, "error body carries a request id");
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),

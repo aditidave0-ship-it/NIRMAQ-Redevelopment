@@ -37,3 +37,9 @@ export async function put(
 export async function get(_pathname: string): Promise<null> {
   return null;
 }
+
+export const delCalls: string[] = [];
+
+export async function del(pathname: string): Promise<void> {
+  delCalls.push(pathname);
+}

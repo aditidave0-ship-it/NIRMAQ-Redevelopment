@@ -73,3 +73,25 @@ test("vercel.json sets the security headers, with a CSP hash that matches index.
     "the JSON-LD block must be the only inline script",
   );
 });
+
+test("hashed build assets are cached immutably; HTML/API are not", async () => {
+  const vercel = JSON.parse(await readFile(vercelPath, "utf8"));
+  const assetRule = (vercel.headers ?? []).find(
+    (entry) => entry.source === "/assets/(.*)",
+  );
+  assert.ok(assetRule, "expected an /assets/(.*) headers rule in vercel.json");
+  const cache = (assetRule.headers ?? []).find(
+    (header) => header.key === "Cache-Control",
+  );
+  // Vite emits content-hashed filenames under /assets/, so a year-long
+  // immutable cache is safe there and only there.
+  assert.equal(cache?.value, "public, max-age=31536000, immutable");
+  const catchAll = (vercel.headers ?? []).find(
+    (entry) => entry.source === "/(.*)",
+  );
+  assert.equal(
+    (catchAll.headers ?? []).some((header) => header.key === "Cache-Control"),
+    false,
+    "catch-all rule must not set Cache-Control (HTML must stay fresh)",
+  );
+});

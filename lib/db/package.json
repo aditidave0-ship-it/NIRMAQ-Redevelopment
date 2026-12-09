@@ -13,8 +13,7 @@
     "preflight:production": "node ./scripts/preflight-production.mjs",
     "preflight:test": "node --test ./scripts/preflight-production.test.mjs",
     "provision:test": "node --test ./scripts/provision-first-admin.test.mjs",
-    "push": "drizzle-kit push --config ./drizzle.config.ts",
-    "push-force": "drizzle-kit push --force --config ./drizzle.config.ts"
+    "push": "drizzle-kit push --config ./drizzle.config.ts"
   },
   "dependencies": {
     "drizzle-orm": "catalog:",

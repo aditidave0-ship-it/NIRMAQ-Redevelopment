@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import profilesRouter from "./profiles";
+import profilesRouter, { httpsUrl } from "./profiles";
 import opportunitiesRouter from "./opportunities";
 
 function routeMethods(router: unknown) {
@@ -44,4 +44,15 @@ test("opportunity detail, interest tracking, and society review routes are regis
     "PATCH /societies/me/interests/:id",
   ])
     assert.equal(routes.includes(route), true, `${route} should be registered`);
+});
+
+test("profile URLs must use https (no javascript:/data:/http: hrefs)", () => {
+  const schema = httpsUrl(500);
+  assert.equal(schema.safeParse("https://example.com").success, true);
+  assert.equal(schema.safeParse(null).success, true);
+  assert.equal(schema.safeParse(undefined).success, true);
+  assert.equal(schema.safeParse("http://example.com").success, false);
+  assert.equal(schema.safeParse("javascript:alert(1)").success, false);
+  assert.equal(schema.safeParse("data:text/html,<script>1</script>").success, false);
+  assert.equal(schema.safeParse("not a url").success, false);
 });
