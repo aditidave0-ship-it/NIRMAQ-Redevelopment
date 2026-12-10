@@ -6,7 +6,7 @@ import {
   EMPTY_DASHBOARD_CONTACT,
   VILLAGE_OPTIONS,
   buildDashboardEnquiryDetails,
-  carpetTotalSqft,
+  carpetTotalSqm,
   dashboardReadiness,
   isSectionGiven,
   membersTotal,
@@ -21,13 +21,13 @@ test("members and carpet totals add the society's own figures", () => {
     ...EMPTY_DASHBOARD_ANSWERS,
     resMembers: "129",
     comMembers: "6",
-    resArea: "33000",
-    comArea: "4714",
+    resArea: "3066",
+    comArea: "438",
   };
   assert.equal(membersTotal(answers), 135);
-  assert.equal(carpetTotalSqft(answers), 37714);
+  assert.equal(carpetTotalSqm(answers), 3504);
   assert.equal(membersTotal(EMPTY_DASHBOARD_ANSWERS), null);
-  assert.equal(carpetTotalSqft(EMPTY_DASHBOARD_ANSWERS), null);
+  assert.equal(carpetTotalSqm(EMPTY_DASHBOARD_ANSWERS), null);
 });
 
 test("plot area converts sq.m to sq.ft like the intake form", () => {
@@ -80,8 +80,8 @@ test("send validation blocks an empty record and a filled record without a real 
       district: "Mumbai Sub",
       resMembers: "129",
       comMembers: "6",
-      resArea: "33000",
-      comArea: "4714",
+      resArea: "3066",
+      comArea: "438",
     },
     {
       ...EMPTY_DASHBOARD_CONTACT,
@@ -121,10 +121,9 @@ test("the enquiry brief carries every section and lists file names, never the fi
       district: "Mumbai Sub",
       resMembers: "100",
       comMembers: "5",
-      resArea: "20000",
-      comArea: "3000",
+      resArea: "1858",
+      comArea: "279",
       contactPerson: "Anita Desai",
-      ctsRecord: "123",
       propertyCard: "Available",
       conveyanceFiles: ["conveyance.pdf"],
       dpRemarkFiles: ["dp-remark.pdf"],
@@ -144,11 +143,12 @@ test("the enquiry brief carries every section and lists file names, never the fi
   assert.equal(details.plotArea, 43056);
   assert.match(details.brief ?? "", /Shanti Sagar CHS/);
   assert.match(details.brief ?? "", /CTS No\. \/ F\.P\. No\.: 123/);
-  assert.match(details.brief ?? "", /Property Card: Available/);
+  assert.match(details.brief ?? "", /PRC \(Property Card\): Available/);
   assert.match(details.brief ?? "", /conveyance\.pdf/);
   assert.match(details.brief ?? "", /dp-remark\.pdf/);
   assert.match(details.brief ?? "", /info@nirmaq\.in/);
-  assert.match(details.brief ?? "", /23,000 sq\.ft in total/);
+  assert.match(details.brief ?? "", /2,137 sq\.m in total/);
+  assert.doesNotMatch(details.brief ?? "", /CTS No\. \(Property Record\)/);
   assert.match(details.brief ?? "", /Please call after 6 pm\./);
 
   const payload = buildRequirementEnquiryPayload(details);
@@ -157,10 +157,10 @@ test("the enquiry brief carries every section and lists file names, never the fi
   assert.equal(payload.consent, true);
 });
 
-test("the dashboard has four sections in the file's order", () => {
+test("the dashboard has four sections in Aditi's order", () => {
   assert.deepEqual(
     DASHBOARD_SECTIONS.map((section) => section.id),
-    ["basic", "documents", "members", "additional"],
+    ["basic", "members", "documents", "additional"],
   );
   assert.deepEqual(
     DASHBOARD_SECTIONS.map((section) => section.number),

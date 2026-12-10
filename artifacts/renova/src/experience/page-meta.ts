@@ -89,7 +89,7 @@ const PAGE_META: Record<string, PageMeta> = {
   "/feasibility-check": {
     title: "NIRMAQ | Feasibility Check",
     description:
-      "A first look at your building's redevelopment potential — three short steps, a tentative indication, no figures, no promises. The detailed study is done by the NIRMAQ team.",
+      "Housing society Step 1 — six details about your building, sent to the NIRMAQ team as an enquiry. No figures, no promises; the detailed study is done by the NIRMAQ team.",
   },
   "/societies/intake-form": {
     title: "NIRMAQ | Society Intake Form",

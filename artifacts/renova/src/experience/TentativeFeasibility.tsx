@@ -69,10 +69,10 @@ export function TentativeFeasibility() {
         Answer five short questions about your building and see a tentative
         indication of whether a detailed redevelopment feasibility study is
         worth your committee&rsquo;s time. This is a first look only — the
-        detailed study is done by the NIRMAQ team. Prefer to go step by
-        step — building, then rates and extra area?{" "}
+        detailed study is done by the NIRMAQ team. Ready to send your
+        society&rsquo;s details to the team?{" "}
         <Link href="/feasibility-check">
-          Try the 3-step feasibility check →
+          Start with society Step 1 →
         </Link>{" "}
         Already sure you want to proceed?{" "}
         <Link href="/societies/intake-form">

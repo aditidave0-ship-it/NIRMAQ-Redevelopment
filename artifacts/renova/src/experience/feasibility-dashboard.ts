@@ -3,10 +3,13 @@
  *
  * The society contact-person dashboard Aditi sent as a standalone file
  * (27 Nov 2026), now as a page on the site — same format, in the
- * approved no-box "Society File" look. Four sections, in the file's
- * order: 1. Basic Details, 2. Feasibility & Property Documents,
- * 3. Number of Members & Carpet Area Utilized, 4. Additional
- * Information.
+ * approved no-box "Society File" look. Fields follow Aditi's order
+ * (10 Dec 2026): society name; CTS No. with District-Taluka-Village
+ * dropdowns; Google location; society address; plot area (sq.m);
+ * road width; residential/commercial members; carpet area utilized
+ * residential/commercial (sq.m); conveyance; PRC (Property Card);
+ * DP remarks — then additional information and the contact/send
+ * section the team needs to reply.
  *
  * The society fills it in here. The NIRMAQ team sees the record
  * through the enquiry, at info@nirmaq.in — there is no team view on
@@ -173,7 +176,7 @@ export function villagesForTaluka(taluka: string): string[] {
 }
 
 export type DashboardAnswers = {
-  /** 1. Basic Details — the society's contact person. */
+  /** Contact person — kept with the contact/send section. */
   contactPerson: string;
   societyName: string;
   ctsNumber: string;
@@ -182,8 +185,7 @@ export type DashboardAnswers = {
   village: string;
   address: string;
   googleLocation: string;
-  /** 2. Feasibility & Property Documents. */
-  ctsRecord: string;
+  /** Documents: conveyance, PRC (Property Card), DP remarks. */
   propertyCard: string;
   conveyanceFiles: string[];
   dpRemarkFiles: string[];
@@ -207,7 +209,6 @@ export const EMPTY_DASHBOARD_ANSWERS: DashboardAnswers = {
   village: "",
   address: "",
   googleLocation: "",
-  ctsRecord: "",
   propertyCard: "",
   conveyanceFiles: [],
   dpRemarkFiles: [],
@@ -233,13 +234,13 @@ export type DashboardSection = {
 };
 
 export const DASHBOARD_SECTIONS: DashboardSection[] = [
-  { id: "basic", number: "01", title: "Basic Details" },
-  { id: "documents", number: "02", title: "Feasibility & Property Documents" },
+  { id: "basic", number: "01", title: "Society & Property" },
   {
     id: "members",
-    number: "03",
+    number: "02",
     title: "Number of Members & Carpet Area Utilized",
   },
+  { id: "documents", number: "03", title: "Documents" },
   { id: "additional", number: "04", title: "Additional Information" },
 ];
 
@@ -256,8 +257,8 @@ export function membersTotal(answers: DashboardAnswers): number | null {
   return residential + commercial;
 }
 
-/** Total carpet area in sq.ft: residential + commercial. Null while either side is not a number. */
-export function carpetTotalSqft(answers: DashboardAnswers): number | null {
+/** Total carpet area in sq.m: residential + commercial. Null while either side is not a number. */
+export function carpetTotalSqm(answers: DashboardAnswers): number | null {
   const residential = parseNonNegative(answers.resArea);
   const commercial = parseNonNegative(answers.comArea);
   if (residential === null || commercial === null) return null;
@@ -294,7 +295,6 @@ export function isSectionGiven(
       );
     case "documents":
       return (
-        answers.ctsRecord.trim() !== "" ||
         answers.propertyCard.trim() !== "" ||
         answers.conveyanceFiles.length > 0 ||
         answers.dpRemarkFiles.length > 0
@@ -406,23 +406,19 @@ export function buildDashboardEnquiryDetails(
 ): RequirementEnquiryDetails {
   const readiness = dashboardReadiness(answers);
   const memberCount = membersTotal(answers);
-  const carpetTotal = carpetTotalSqft(answers);
+  const carpetTotal = carpetTotalSqm(answers);
   const plotSqft = plotAreaSqft(answers);
 
   const briefLines: string[] = [
     "Feasibility dashboard record — sent from the society feasibility dashboard",
     `Contact person: ${orNotGiven(answers.contactPerson)}`,
-    `Name of Society / Property: ${orNotGiven(answers.societyName)}`,
+    `Name of the Society: ${orNotGiven(answers.societyName)}`,
     `CTS No. / F.P. No.: ${orNotGiven(answers.ctsNumber)}`,
     `District: ${orNotGiven(answers.district)}`,
     `Taluka: ${orNotGiven(answers.taluka)}`,
     `Village: ${orNotGiven(answers.village)}`,
-    `Society Address: ${orNotGiven(answers.address)}`,
     `Google Location: ${orNotGiven(answers.googleLocation)}`,
-    `CTS No. (Property Record): ${orNotGiven(answers.ctsRecord)}`,
-    `Property Card: ${orNotGiven(answers.propertyCard)}`,
-    filesLine("Conveyance", answers.conveyanceFiles),
-    filesLine("DP Remark", answers.dpRemarkFiles),
+    `Society Address: ${orNotGiven(answers.address)}`,
     answers.plotAreaSqm.trim() === ""
       ? "Plot Area: not given yet"
       : `Plot Area: ${answers.plotAreaSqm.trim()} sq.m (${plotSqft === null ? "—" : plotSqft.toLocaleString("en-IN")} sq.ft)`,
@@ -437,17 +433,20 @@ export function buildDashboardEnquiryDetails(
   }
   if (carpetTotal !== null) {
     briefLines.push(
-      `Carpet area utilized: ${answers.resArea.trim() || "0"} sq.ft residential, ${answers.comArea.trim() || "0"} sq.ft commercial (${carpetTotal.toLocaleString("en-IN")} sq.ft in total)`,
+      `Carpet area utilized: ${answers.resArea.trim() || "0"} sq.m residential, ${answers.comArea.trim() || "0"} sq.m commercial (${carpetTotal.toLocaleString("en-IN")} sq.m in total)`,
     );
   } else {
     briefLines.push("Carpet area utilized: not given yet");
   }
+  briefLines.push(filesLine("Conveyance", answers.conveyanceFiles));
+  briefLines.push(`PRC (Property Card): ${orNotGiven(answers.propertyCard)}`);
+  briefLines.push(filesLine("DP Remarks", answers.dpRemarkFiles));
   briefLines.push(
     `Additional Information: ${orNotGiven(answers.additionalInfo)}`,
   );
   briefLines.push(
     readiness.ready
-      ? "Basic details and members are given — ready for the team to review."
+      ? "Society details and members are given — ready for the team to review."
       : `Still needed before the team can review: ${readiness.missing.map((section) => section.title).join("; ")}`,
   );
   briefLines.push(

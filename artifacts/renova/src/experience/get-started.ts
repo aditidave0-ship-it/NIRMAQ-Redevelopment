@@ -12,7 +12,7 @@
  * - Public registration is currently closed while production
  *   acceptance checks are completed (see the note on the page). No
  *   card promises an account, a workspace, or a match.
- * - Societies start with the public feasibility check (the 3-step
+ * - Societies start with the public feasibility check (the one-step
  *   teaser) — the full dashboard follows from there. Developers,
  *   PMCs and professionals start on their existing pages.
  * - Stakeholders express interest; the NIRMAQ team makes the
@@ -34,7 +34,7 @@ export const GET_STARTED_OPTIONS: readonly GetStartedOption[] = [
   {
     id: "society",
     title: "Housing Society",
-    text: "Your society's redevelopment, guided end to end — start with a three-step feasibility check.",
+    text: "Your society's redevelopment, guided end to end — start with the one-step society feasibility enquiry.",
     action: "Check your feasibility",
     href: "/feasibility-check",
   },
