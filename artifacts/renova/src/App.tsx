@@ -93,7 +93,12 @@ const LiveWorkspace = lazy(() =>
   })),
 );
 // Stage 0 design spike (additive route only; not linked from the live site).
-const Stage0Spike = lazy(() => import("./spike/Stage0Spike"));
+// Dev-only: import.meta.env.DEV is statically false in production builds,
+// so the spike chunk is dropped from the deployed bundle entirely instead
+// of shipping unused design-record code to every visitor.
+const Stage0Spike = import.meta.env.DEV
+  ? lazy(() => import("./spike/Stage0Spike"))
+  : null;
 
 function cn(...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
@@ -2529,7 +2534,7 @@ function Router() {
   if (legacyApplication)
     return <LoadingPage label="Opening your NIRMAQ workspace" />;
   if (pathname === "/") return <MarketingHome />;
-  if (pathname === "/spike/homepage-stage0")
+  if (import.meta.env.DEV && Stage0Spike && pathname === "/spike/homepage-stage0")
     return (
       <Suspense fallback={<LoadingPage label="Loading the Stage 0 design spike" />}>
         <Stage0Spike />
