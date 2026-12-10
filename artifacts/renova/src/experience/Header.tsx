@@ -20,7 +20,7 @@ export function ExperienceHeader() {
       </a>
       <div className="experience-header-inner">
         <Link href="/" className="experience-brand" aria-label={`${BRAND_NAME} home`}>
-          <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="" width={720} height={485} decoding="async" />
+          <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="NIRMAQ logo" width={720} height={485} decoding="async" />
         </Link>
         <button
           className="experience-menu"
@@ -41,7 +41,7 @@ export function ExperienceHeader() {
           <Link href="/feasibility-check">Feasibility</Link>
           <Link href="/ecosystem">Ecosystem</Link>
           <Link href="/knowledge-centre">Knowledge centre</Link>
-          <a href="/#contact">Contact</a>
+          <Link href="/contact">Contact</Link>
           <Link href="/platform/live?mode=login">Log in</Link>
           <Link className="experience-button" href="/get-started">
             Get Started <ArrowRight size={16} />
