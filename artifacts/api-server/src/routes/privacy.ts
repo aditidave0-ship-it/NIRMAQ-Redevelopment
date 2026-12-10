@@ -24,6 +24,7 @@ import {
   requireDb,
 } from "@workspace/db";
 import { readSession, requireAuth, requireRole } from "../lib/session";
+import { parseAdminListPagination } from "../lib/pagination";
 import {
   assertConsentPurpose,
   analyticsConsentEvent,
@@ -99,11 +100,16 @@ const adminConsentEventsQuerySchema = z.object({
   action: z.enum(["GIVEN", "WITHDRAWN"]).optional(),
   subjectType: z.enum(["ENQUIRY", "ACCOUNT"]).optional(),
   search: z.string().trim().min(1).max(160).optional(),
+  limit: z.coerce.number().int().min(1).max(250).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 const adminPrivacyRequestQuerySchema = z.object({
   status: z.enum(PRIVACY_REQUEST_STATUSES).optional(),
   type: z.enum(PRIVACY_REQUEST_TYPES).optional(),
   search: z.string().trim().min(1).max(160).optional(),
+  // Video-22 checklist (paginate long lists): see routes/enquiries.ts.
+  limit: z.coerce.number().int().min(1).max(250).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 const adminPrivacyRequestUpdateSchema = z
   .object({
@@ -1323,6 +1329,7 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminPrivacyRequestQuerySchema.parse(request.query);
+      const pagination = parseAdminListPagination(query);
       const database = requireDb();
       const filters = [];
       if (query.status) filters.push(eq(privacyRequests.status, query.status));
@@ -1340,8 +1347,12 @@ router.get(
         .from(privacyRequests)
         .where(filters.length ? and(...filters) : undefined)
         .orderBy(desc(privacyRequests.createdAt))
-        .limit(250);
-      return response.json({ requests: rows.map(adminRequestView) });
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        requests: rows.map(adminRequestView),
+        pagination: { ...pagination, returned: rows.length },
+      });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
         return response.status(503).json({
@@ -1400,6 +1411,7 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminConsentEventsQuerySchema.parse(request.query);
+      const pagination = parseAdminListPagination(query);
       const database = requireDb();
       const filters = [];
       if (query.action)
@@ -1415,8 +1427,10 @@ router.get(
         .from(privacyConsentEvents)
         .where(filters.length ? and(...filters) : undefined)
         .orderBy(desc(privacyConsentEvents.createdAt))
-        .limit(250);
+        .limit(pagination.limit)
+        .offset(pagination.offset);
       return response.json({
+        pagination: { ...pagination, returned: rows.length },
         consentEvents: rows.map((event) => ({
           id: event.id,
           subjectType: event.subjectType,

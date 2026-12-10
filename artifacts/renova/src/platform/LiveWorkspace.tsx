@@ -33,6 +33,23 @@ import { SocietyFeasibility, AdminFeasibility } from "./FeasibilityWorkspace";
 import "./workspace-experience.css";
 import "./live-workspace.css";
 
+// Video-22 checklist (skeleton while content loads): calm placeholder rows
+// in the locked ivory/navy theme instead of bare "Loading…" text, so list
+// panels keep their shape while data arrives. Screen readers get the label.
+function SkeletonRows({ label, rows = 3 }: { label: string; rows?: number }) {
+  return (
+    <div className="live-skeleton-rows" role="status" aria-label={label}>
+      {Array.from({ length: rows }, (_, index) => (
+        <div className="live-skeleton-row" key={index} aria-hidden="true">
+          <span className="live-skeleton-line live-skeleton-wide" />
+          <span className="live-skeleton-line live-skeleton-mid" />
+        </div>
+      ))}
+      <span className="live-skeleton-label">{label}</span>
+    </div>
+  );
+}
+
 type Role = "SOCIETY" | "DEVELOPER" | "PMC" | "PROFESSIONAL" | "ADMIN";
 type Account = {
   id: string;
@@ -1314,7 +1331,7 @@ function SocietyView({ view }: { view: string }) {
                   discovery.
                 </p>
               </div>
-              {loading && <p className="live-muted">Loading…</p>}
+              {loading && <SkeletonRows label="Loading your opportunities" />}
               {!loading && !error && opportunities.length === 0 && (
                 <p className="live-muted">
                   Your first opportunity will appear here.
@@ -1357,7 +1374,7 @@ function SocietyView({ view }: { view: string }) {
                 Interest is a request to connect, not a proposal or endorsement.
               </p>
             </div>
-            {loading && <p className="live-muted">Loading…</p>}
+            {loading && <SkeletonRows label="Loading incoming interest" />}
             {!loading && !error && interests.length === 0 && (
               <p className="live-muted">
                 No organizations have expressed interest yet.
@@ -1600,7 +1617,7 @@ function DiscoveryView({
               {error}
             </p>
           )}
-          {loading && <p className="live-muted">Loading opportunities…</p>}
+          {loading && <SkeletonRows label="Loading opportunities" />}
           {!loading && !error && opportunities.length === 0 && (
             <p className="live-muted">
               No published opportunities match your search yet.
@@ -1690,7 +1707,7 @@ function DiscoveryView({
               {error}
             </p>
           )}
-          {loading && <p role="status">Loading your interests…</p>}
+          {loading && <SkeletonRows label="Loading your interests" />}
           <div className="live-panel-intro live-section-spacer">
             <span>Your activity</span>
             <h2>Interest tracking</h2>
@@ -1792,7 +1809,7 @@ function AdminView() {
           {error}
         </p>
       )}
-      {loading && <p className="live-muted">Loading enquiries…</p>}
+      {loading && <SkeletonRows label="Loading enquiries" />}
       {!loading && !items.length && (
         <p className="live-muted">No enquiries have been submitted yet.</p>
       )}

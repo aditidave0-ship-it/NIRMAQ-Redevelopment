@@ -25,3 +25,22 @@ export function parseListPagination(query: unknown): ListPagination {
     offset: parsed.offset ?? 0,
   };
 }
+
+// Admin queues (enquiries, privacy requests) historically returned the
+// newest 250 rows with no way to reach older ones. Same offset pattern,
+// admin-sized cap: ?limit= (1-250, default 250) and ?offset= (>=0).
+export const ADMIN_PAGE_LIMIT_MAX = 250;
+export const ADMIN_PAGE_LIMIT_DEFAULT = 250;
+
+export const adminListPaginationQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(ADMIN_PAGE_LIMIT_MAX).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
+
+export function parseAdminListPagination(query: unknown): ListPagination {
+  const parsed = adminListPaginationQuery.parse(query ?? {});
+  return {
+    limit: parsed.limit ?? ADMIN_PAGE_LIMIT_DEFAULT,
+    offset: parsed.offset ?? 0,
+  };
+}
