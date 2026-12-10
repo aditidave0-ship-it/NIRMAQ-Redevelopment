@@ -1,64 +1,99 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  getTeaserSensitivityNotes,
+  EMPTY_SOCIETY_STEP1,
+  buildSocietyStep1EnquiryPayload,
+  sendSocietyStep1Enquiry,
+  validateSocietyStep1,
 } from "../src/experience/feasibility-check.ts";
-import {
-  assessTentativeFeasibility,
-} from "../src/experience/tentative-feasibility.ts";
 
-const EXTRA_AREAS = [0, 10, 20, 30];
+const FILLED = {
+  ...EMPTY_SOCIETY_STEP1,
+  plotAreaSqm: "1672",
+  totalMembers: "40",
+  residentialMembers: "36",
+  commercialMembers: "4",
+  totalAreaSqm: "1858",
+  residentialAreaSqm: "1672",
+  commercialAreaSqm: "186",
+  buildingAgeYears: "32",
+  societyName: "Shanti Sagar CHS",
+  contactName: "Anita Desai",
+  phone: "98200 12345",
+  email: "secretary@society.in",
+  consent: true,
+};
 
-/** A note must never carry a figure: no rupees, no crores, no FSI, no areas. */
-function assertFigureFree(text) {
-  assert.doesNotMatch(text, /₹/);
-  assert.doesNotMatch(text, /\bCr\b/);
-  assert.doesNotMatch(text, /FSI/);
-  assert.doesNotMatch(text, /sq\.?ft/i);
-  assert.doesNotMatch(text, /guarantee/i);
-}
-
-test("teaser notes: one extra-area note, figure-free, and never a regulation claim", () => {
-  for (const extra of EXTRA_AREAS) {
-    const notes = getTeaserSensitivityNotes(extra);
-    assert.equal(notes.length, 1);
-    for (const note of notes) {
-      assertFigureFree(note);
-      // The society does not pick a regulation in the teaser — no note
-      // may name one or tell the society which applies.
-      assert.doesNotMatch(note, /33\(7\)/);
-      assert.doesNotMatch(note, /33\(11\)/);
-    }
-  }
+test("Step 1 validation passes when bifurcations reconcile with totals", () => {
+  assert.deepEqual(validateSocietyStep1(FILLED), []);
 });
 
-test("teaser notes: the extra-area note changes with the extra area", () => {
-  const notesByExtra = EXTRA_AREAS.map(
-    (extra) => getTeaserSensitivityNotes(extra)[0],
+test("Step 1 validation blocks empty, unreconciled and consent-free submissions", () => {
+  assert.ok(validateSocietyStep1(EMPTY_SOCIETY_STEP1).length > 0);
+
+  const memberMismatch = validateSocietyStep1({
+    ...FILLED,
+    commercialMembers: "5",
+  });
+  assert.ok(
+    memberMismatch.some((error) => error.includes("add up to the total")),
   );
-  assert.equal(new Set(notesByExtra).size, 4);
+
+  const areaMismatch = validateSocietyStep1({
+    ...FILLED,
+    commercialAreaSqm: "200",
+  });
+  assert.ok(
+    areaMismatch.some((error) =>
+      error.includes("add up to the total area consumed"),
+    ),
+  );
+
+  const noConsent = validateSocietyStep1({ ...FILLED, consent: false });
+  assert.ok(noConsent.some((error) => error.includes("consent")));
 });
 
-test("teaser result: band label and reasons carry no figures", () => {
-  const favourable = assessTentativeFeasibility({
-    plotAreaSqft: 24_000,
-    homeCount: 48,
-    avgHomeCarpetSqft: 500,
-    buildingAgeYears: 35,
-    localityRatePerSqft: 28_000,
-  });
-  assert.equal(favourable.band, "favourable");
-  assertFigureFree(favourable.bandLabel);
-  for (const reason of favourable.reasons) assertFigureFree(reason);
+test("Step 1 enquiry payload carries her six fields in sq.m, no figures promised", () => {
+  const payload = buildSocietyStep1EnquiryPayload(FILLED);
+  assert.equal(payload.organizationName, "Shanti Sagar CHS");
+  assert.equal(payload.actorType, "Housing Society");
+  assert.equal(payload.source, "FEASIBILITY_PRELIMINARY");
+  assert.equal(payload.consent, true);
+  assert.match(payload.message, /Plot area: 1672 sq\.m/);
+  assert.match(
+    payload.message,
+    /Number of existing members: 40 \(36 residential, 4 commercial\)/,
+  );
+  assert.match(
+    payload.message,
+    /Total area consumed by existing members: 1858 sq\.m \(1672 sq\.m residential, 186 sq\.m commercial\)/,
+  );
+  assert.match(payload.message, /Age of building: 32 years/);
+  assert.doesNotMatch(payload.message, /₹/);
+  assert.doesNotMatch(payload.message, /FSI/);
+  assert.doesNotMatch(payload.message, /guarantee/i);
+});
 
-  const challenging = assessTentativeFeasibility({
-    plotAreaSqft: 6_000,
-    homeCount: 60,
-    avgHomeCarpetSqft: 450,
-    buildingAgeYears: 12,
-    localityRatePerSqft: 9_000,
+test("Step 1 send posts to the enquiry API and returns the reference; failure is honest", async () => {
+  let seenUrl = null;
+  let seenBody = null;
+  const reference = await sendSocietyStep1Enquiry(FILLED, async (url, init) => {
+    seenUrl = url;
+    seenBody = JSON.parse(init.body);
+    return {
+      ok: true,
+      json: async () => ({ reference: "REQ-2026-TEST123456" }),
+    };
   });
-  assert.equal(challenging.band, "challenging");
-  assertFigureFree(challenging.bandLabel);
-  for (const reason of challenging.reasons) assertFigureFree(reason);
+  assert.equal(reference, "REQ-2026-TEST123456");
+  assert.equal(seenUrl, "/api/enquiries");
+  assert.equal(seenBody.organizationName, "Shanti Sagar CHS");
+
+  await assert.rejects(
+    sendSocietyStep1Enquiry(FILLED, async () => ({
+      ok: false,
+      json: async () => ({ error: "Too many requests." }),
+    })),
+    /Too many requests/,
+  );
 });

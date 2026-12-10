@@ -18,7 +18,7 @@ import {
   ROAD_WIDTH_OPTIONS,
   TALUKA_OPTIONS,
   buildDashboardEnquiryDetails,
-  carpetTotalSqft,
+  carpetTotalSqm,
   dashboardReadiness,
   isMapsLink,
   membersTotal,
@@ -116,7 +116,7 @@ export function FeasibilityDashboardPage() {
 
   const readiness = dashboardReadiness(answers);
   const members = membersTotal(answers);
-  const carpetTotal = carpetTotalSqft(answers);
+  const carpetTotal = carpetTotalSqm(answers);
 
   // The Village dropdown follows the Taluka picked — and a village saved
   // on this device before the dropdown existed (typed free text) is kept
@@ -137,7 +137,6 @@ export function FeasibilityDashboardPage() {
       | "village"
       | "address"
       | "googleLocation"
-      | "ctsRecord"
       | "propertyCard"
       | "plotAreaSqm"
       | "roadWidth"
@@ -298,7 +297,7 @@ export function FeasibilityDashboardPage() {
                   : `${readiness.sectionsGiven} of ${readiness.sectionsTotal} sections given`}
               </h3>
               <p>
-                Basic details and members are what the team needs first —
+                Society details and members are what the team needs first —
                 documents and notes can follow.
               </p>
               {!readiness.ready && (
@@ -313,22 +312,11 @@ export function FeasibilityDashboardPage() {
             <section className="experience-dashboard-section">
               <h2>
                 <span className="experience-dashboard-number">01</span>{" "}
-                Basic Details
+                Society &amp; Property
               </h2>
               <div className="experience-dashboard-grid">
                 <label>
-                  Contact Person
-                  <input
-                    type="text"
-                    placeholder="Enter contact person"
-                    value={answers.contactPerson}
-                    onChange={(event) =>
-                      setText("contactPerson", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  Name of Society / Property *
+                  Name of the Society *
                   <input
                     type="text"
                     placeholder="Enter name"
@@ -410,17 +398,6 @@ export function FeasibilityDashboardPage() {
                   </select>
                 </label>
                 <label className="experience-dashboard-field--full">
-                  Society Address
-                  <textarea
-                    rows={3}
-                    placeholder="Enter complete address"
-                    value={answers.address}
-                    onChange={(event) =>
-                      setText("address", event.target.value)
-                    }
-                  />
-                </label>
-                <label className="experience-dashboard-field--full">
                   Google Location
                   <input
                     type="text"
@@ -431,6 +408,45 @@ export function FeasibilityDashboardPage() {
                       setText("googleLocation", event.target.value)
                     }
                   />
+                </label>
+                <label className="experience-dashboard-field--full">
+                  Society Address
+                  <textarea
+                    rows={3}
+                    placeholder="Enter complete address"
+                    value={answers.address}
+                    onChange={(event) =>
+                      setText("address", event.target.value)
+                    }
+                  />
+                </label>
+                <label>
+                  Plot Area (sq.m)
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Enter plot area"
+                    value={answers.plotAreaSqm}
+                    onChange={(event) =>
+                      setText("plotAreaSqm", event.target.value)
+                    }
+                  />
+                </label>
+                <label>
+                  Road Width
+                  <select
+                    value={answers.roadWidth}
+                    onChange={(event) =>
+                      setText("roadWidth", event.target.value)
+                    }
+                  >
+                    <option value="">Select Road Width</option>
+                    {ROAD_WIDTH_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               </div>
               {answers.googleLocation.trim() !== "" &&
@@ -457,90 +473,6 @@ export function FeasibilityDashboardPage() {
             <section className="experience-dashboard-section">
               <h2>
                 <span className="experience-dashboard-number">02</span>{" "}
-                Feasibility &amp; Property Documents
-              </h2>
-              <div className="experience-dashboard-grid">
-                <label>
-                  CTS No. (Property Record)
-                  <input
-                    type="text"
-                    placeholder="Enter CTS number"
-                    value={answers.ctsRecord}
-                    onChange={(event) =>
-                      setText("ctsRecord", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  Property Card
-                  <select
-                    value={answers.propertyCard}
-                    onChange={(event) =>
-                      setText("propertyCard", event.target.value)
-                    }
-                  >
-                    <option value="">Select Status</option>
-                    {PROPERTY_CARD_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div>
-                  <span className="experience-dashboard-label">
-                    Conveyance – Attachment
-                  </span>
-                  {renderFileField(
-                    "conveyanceFiles",
-                    "Conveyance – Attachment",
-                    "Upload one or more conveyance photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
-                  )}
-                </div>
-                <div>
-                  <span className="experience-dashboard-label">
-                    DP Remark – Attachment
-                  </span>
-                  {renderFileField(
-                    "dpRemarkFiles",
-                    "DP Remark – Attachment",
-                    "Upload one or more photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
-                  )}
-                </div>
-                <label>
-                  Plot Area (Sq. m.)
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="Enter plot area"
-                    value={answers.plotAreaSqm}
-                    onChange={(event) =>
-                      setText("plotAreaSqm", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  Road Width
-                  <select
-                    value={answers.roadWidth}
-                    onChange={(event) =>
-                      setText("roadWidth", event.target.value)
-                    }
-                  >
-                    <option value="">Select Road Width</option>
-                    {ROAD_WIDTH_OPTIONS.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </section>
-
-            <section className="experience-dashboard-section">
-              <h2>
-                <span className="experience-dashboard-number">03</span>{" "}
                 Number of Members &amp; Carpet Area Utilized
               </h2>
               <div className="experience-dashboard-grid">
@@ -557,18 +489,6 @@ export function FeasibilityDashboardPage() {
                   />
                 </label>
                 <label>
-                  Residential Carpet Area (Sq. ft.)
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="0"
-                    value={answers.resArea}
-                    onChange={(event) =>
-                      setText("resArea", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
                   Commercial Members
                   <input
                     type="text"
@@ -581,7 +501,19 @@ export function FeasibilityDashboardPage() {
                   />
                 </label>
                 <label>
-                  Commercial Carpet Area (Sq. ft.)
+                  Residential Carpet Area (sq.m)
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="0"
+                    value={answers.resArea}
+                    onChange={(event) =>
+                      setText("resArea", event.target.value)
+                    }
+                  />
+                </label>
+                <label>
+                  Commercial Carpet Area (sq.m)
                   <input
                     type="text"
                     inputMode="numeric"
@@ -601,12 +533,57 @@ export function FeasibilityDashboardPage() {
                   </strong>
                 </div>
                 <div>
-                  <span>Total Carpet Area (Sq. ft.)</span>
+                  <span>Total Carpet Area (sq.m)</span>
                   <strong>
                     {carpetTotal === null
                       ? "—"
                       : carpetTotal.toLocaleString("en-IN")}
                   </strong>
+                </div>
+              </div>
+            </section>
+
+            <section className="experience-dashboard-section">
+              <h2>
+                <span className="experience-dashboard-number">03</span>{" "}
+                Documents
+              </h2>
+              <div className="experience-dashboard-grid">
+                <div>
+                  <span className="experience-dashboard-label">
+                    Conveyance – Attachment
+                  </span>
+                  {renderFileField(
+                    "conveyanceFiles",
+                    "Conveyance – Attachment",
+                    "Upload one or more conveyance photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
+                  )}
+                </div>
+                <label>
+                  PRC (Property Card)
+                  <select
+                    value={answers.propertyCard}
+                    onChange={(event) =>
+                      setText("propertyCard", event.target.value)
+                    }
+                  >
+                    <option value="">Select Status</option>
+                    {PROPERTY_CARD_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div>
+                  <span className="experience-dashboard-label">
+                    DP Remarks – Attachment
+                  </span>
+                  {renderFileField(
+                    "dpRemarkFiles",
+                    "DP Remarks – Attachment",
+                    "Upload one or more photos or documents · JPG, JPEG, PNG, PDF — the file name is included when you send the record. Email the file itself to info@nirmaq.in.",
+                  )}
                 </div>
               </div>
             </section>
@@ -632,10 +609,22 @@ export function FeasibilityDashboardPage() {
             <section className="experience-dashboard-section">
               <h2>Your contact — so we can reply</h2>
               <p>
-                The contact person above is who we will speak to. Add a
-                phone number and email so the team can reach them.
+                Add the contact person, phone number and email so the team can
+                reach your society.
               </p>
               <div className="experience-dashboard-grid">
+                <label>
+                  Contact Person *
+                  <input
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Enter contact person"
+                    value={answers.contactPerson}
+                    onChange={(event) =>
+                      setText("contactPerson", event.target.value)
+                    }
+                  />
+                </label>
                 <label>
                   Role in the society
                   <input

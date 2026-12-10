@@ -39,7 +39,7 @@ test("getPageMeta: the feasibility family gets its own search title and descript
   assert.equal(getPageMeta("/feasibility-check").title, "NIRMAQ | Feasibility Check");
   assert.match(
     getPageMeta("/feasibility-check").description,
-    /first look at your building/,
+    /Housing society Step 1/,
   );
   assert.equal(
     getPageMeta("/societies/intake-form").title,

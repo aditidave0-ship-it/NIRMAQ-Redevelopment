@@ -266,7 +266,7 @@ export function DcprGuidePage() {
             <ArrowRight size={16} />
           </Link>
           <Link className="experience-text-link" href="/societies">
-            Or take the tentative feasibility check first →
+            Or start with society Step 1 first →
           </Link>
         </div>
       </main>
