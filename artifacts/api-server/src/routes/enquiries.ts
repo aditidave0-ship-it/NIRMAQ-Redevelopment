@@ -19,6 +19,7 @@ import {
 import { consentEventForEnquiry } from "../lib/consent-policy";
 import { isPrivacySchemaUnavailable } from "../lib/privacy-policy";
 import { processEnquiryEmailJobs } from "../lib/enquiry-email-jobs";
+import { parseAdminListPagination } from "../lib/pagination";
 
 const router: IRouter = Router();
 export const enquirySchema = z.object({
@@ -64,6 +65,11 @@ const adminEnquiryQuerySchema = z.object({
   status: enquiryStatusSchema.optional(),
   assignedToUserId: z.string().uuid().optional(),
   search: z.string().trim().min(1).max(160).optional(),
+  // Video-22 checklist (paginate long lists): admin queue pages beyond the
+  // newest 250 instead of silently truncating. Defaults preserve the old
+  // response for existing clients.
+  limit: z.coerce.number().int().min(1).max(250).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 const adminEnquiryUpdateSchema = z
   .object({
@@ -234,6 +240,7 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminEnquiryQuerySchema.parse(request.query);
+      const pagination = parseAdminListPagination(query);
       const database = requireDb();
       const filters = [];
       if (query.status) filters.push(eq(enquiries.status, query.status));
@@ -272,8 +279,12 @@ router.get(
         .from(enquiries)
         .where(filters.length ? and(...filters) : undefined)
         .orderBy(desc(enquiries.createdAt))
-        .limit(250);
-      return response.json({ enquiries: rows });
+        .limit(pagination.limit)
+        .offset(pagination.offset);
+      return response.json({
+        enquiries: rows,
+        pagination: { ...pagination, returned: rows.length },
+      });
     } catch (error) {
       return next(error);
     }
