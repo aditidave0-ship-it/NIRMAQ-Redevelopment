@@ -139,7 +139,7 @@ const PAGE_META: Record<string, PageMeta> = {
   "/knowledge-centre/faqs": {
     title: "NIRMAQ | Frequently Asked Questions",
     description:
-      "Answers to the questions housing societies ask most about redevelopment in Mumbai.",
+      "Answers to common questions housing societies, developers and professionals ask about redevelopment in Mumbai.",
   },
   "/contact": {
     title: "NIRMAQ | Contact",
@@ -170,6 +170,31 @@ const PAGE_META: Record<string, PageMeta> = {
     title: "NIRMAQ | Grievance Redressal",
     description:
       "How to raise a concern or grievance with NIRMAQ about the website or your information.",
+    robots: "noindex, follow",
+  },
+  // Interim registration pages: real titles, noindex until registration opens.
+  "/join": {
+    title: "NIRMAQ | Join NIRMAQ",
+    description:
+      "Registration is currently closed — the NIRMAQ team makes introductions. Tell the team about your organisation to start.",
+    robots: "noindex, follow",
+  },
+  "/join/developer": {
+    title: "NIRMAQ | Developer Registration",
+    description:
+      "Developer registration is currently closed — share your organisation and redevelopment experience with the NIRMAQ team.",
+    robots: "noindex, follow",
+  },
+  "/join/pmc": {
+    title: "NIRMAQ | PMC Registration",
+    description:
+      "PMC registration is currently closed — share your practice credentials and service areas with the NIRMAQ team.",
+    robots: "noindex, follow",
+  },
+  "/join/architect": {
+    title: "NIRMAQ | Architect Registration",
+    description:
+      "Architect registration is currently closed — share your practice, specialisation and Mumbai project portfolio with the NIRMAQ team.",
     robots: "noindex, follow",
   },
   "/regulations": {

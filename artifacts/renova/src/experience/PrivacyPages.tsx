@@ -81,7 +81,7 @@ function PrivacyDraft() {
         <h2>Storage and retention</h2>
         <p>
           Enquiries and platform records are designed to use NIRMAQ&apos;s API
-          and PostgreSQL database. Do not submit sensitive documents through a
+          and database. Do not submit sensitive documents through a
           feature unless it explicitly confirms that secure upload is enabled.
         </p>
         <p>

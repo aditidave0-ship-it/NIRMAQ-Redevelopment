@@ -792,7 +792,7 @@ const publicPageMap: Record<string, PublicPageData> = {
       },
     ],
     ctaLabel: "Post a society requirement",
-    ctaHref: "/assessment",
+    ctaHref: "/feasibility-check",
   },
   "/projects/ongoing": {
     eyebrow: "Ongoing projects",
@@ -887,8 +887,8 @@ const publicPageMap: Record<string, PublicPageData> = {
           "Bring project information and expectations into one consistent process.",
       },
     ],
-    ctaLabel: "Register your society",
-    ctaHref: "/assessment",
+    ctaLabel: "Start society Step 1",
+    ctaHref: "/feasibility-check",
     showTentativeFeasibility: true,
   },
   "/societies/how-it-works": {
@@ -915,8 +915,8 @@ const publicPageMap: Record<string, PublicPageData> = {
           "Use a structured workspace to follow decisions and milestones.",
       },
     ],
-    ctaLabel: "Start society registration",
-    ctaHref: "/assessment",
+    ctaLabel: "Start society Step 1",
+    ctaHref: "/feasibility-check",
   },
   "/developers": {
     eyebrow: "For developers",
@@ -927,7 +927,7 @@ const publicPageMap: Record<string, PublicPageData> = {
       {
         title: "Relevant opportunities",
         detail:
-          "Filter society requirements by location, scale, stage and need.",
+          "When society requirements are published with the society's approval, review them by location, scale, stage and need. Registration is currently closed — the NIRMAQ team makes introductions.",
       },
       {
         title: "Structured briefs",
@@ -1002,7 +1002,7 @@ const publicPageMap: Record<string, PublicPageData> = {
     eyebrow: "Professional network · Architects",
     title: "Translate redevelopment potential into better communities.",
     intro:
-      "Find architects who combine planning knowledge, design quality and practical coordination for Mumbai redevelopment projects.",
+      "Architects in the NIRMAQ ecosystem combine planning knowledge, design quality and practical coordination for Mumbai redevelopment projects. Browse public profiles in the ecosystem directory.",
     highlights: [
       {
         title: "Potential studies",
@@ -1096,8 +1096,8 @@ const publicPageMap: Record<string, PublicPageData> = {
         detail: "Bring design, planning and redevelopment potential to life.",
       },
     ],
-    ctaLabel: "Register a society",
-    ctaHref: "/assessment",
+    ctaLabel: "Start society Step 1",
+    ctaHref: "/feasibility-check",
   },
   "/join/developer": {
     eyebrow: "Developer registration",
@@ -1232,7 +1232,7 @@ const publicPageMap: Record<string, PublicPageData> = {
       },
     ],
     ctaLabel: "Post your requirement",
-    ctaHref: "/assessment",
+    ctaHref: "/feasibility-check",
   },
   "/knowledge-centre/society-process": {
     eyebrow: "Society process",
@@ -1258,8 +1258,8 @@ const publicPageMap: Record<string, PublicPageData> = {
         detail: "Review agreements, guarantees, timelines and reporting.",
       },
     ],
-    ctaLabel: "Register your society",
-    ctaHref: "/assessment",
+    ctaLabel: "Start society Step 1",
+    ctaHref: "/feasibility-check",
   },
   "/knowledge-centre/developer-selection": {
     eyebrow: "Developer selection",
@@ -1395,7 +1395,7 @@ const publicPageMap: Record<string, PublicPageData> = {
       },
     ],
     ctaLabel: "Post a society requirement",
-    ctaHref: "/assessment",
+    ctaHref: "/feasibility-check",
   },
 };
 
@@ -1454,7 +1454,7 @@ function ProjectsDirectory() {
               every stage of redevelopment.
             </span>
           </div>
-          <Link href="/assessment" className="stitch-primary-button">
+          <Link href="/feasibility-check" className="stitch-primary-button">
             Post an opportunity <ArrowUpRight size={15} />
           </Link>
         </section>
@@ -1540,7 +1540,7 @@ function ProjectsDirectory() {
                   Clear search
                 </button>
               ) : (
-                <Link href="/assessment">Post a society opportunity</Link>
+                <Link href="/feasibility-check">Post a society opportunity</Link>
               )}
             </div>
           )}
@@ -2491,8 +2491,6 @@ function Router() {
     pathname === "/workspace" ||
     pathname.startsWith("/project/") ||
     pathname === "/assessment" ||
-    pathname === "/join" ||
-    pathname.startsWith("/join/") ||
     pathname.startsWith("/projects");
   useEffect(() => {
     if (!legacyApplication) return;
