@@ -155,6 +155,7 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
     } else if (params.get("mode") === "login") setMode("login");
   }, [search, verificationToken, resetToken]);
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -262,12 +263,30 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
   }
 
   return (
-    <section className="live-panel live-auth">
+    <section className="live-panel live-auth nirmaq-login">
+      <aside className="nirmaq-login-aside">
+        <span className="nirmaq-login-logo">NIRMAQ</span>
+        <h2>Your society&rsquo;s workspace.</h2>
+        <p>
+          Sign in to continue your feasibility, documents, and introductions
+          with the NIRMAQ team.
+        </p>
+        <ul>
+          <li>Society-first guidance</li>
+          <li>Documents kept in one place</li>
+          <li>Team replies within one working day</li>
+        </ul>
+        <p className="nirmaq-login-help">
+          Need help signing in? Write to{" "}
+          <a href="mailto:info@nirmaq.in">info@nirmaq.in</a>
+        </p>
+      </aside>
+      <div className="nirmaq-login-main">
       <div className="live-panel-intro">
-        <span>RENOVA account</span>
+        <span>NIRMAQ account</span>
         <h2>
           {mode === "roles"
-            ? "How will you use RENOVA?"
+            ? "How will you use NIRMAQ?"
             : mode === "register"
               ? "Create your account."
               : mode === "reset"
@@ -283,33 +302,10 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
                         : "Welcome back."}
         </h2>
         <p>
-          Email verification protects every organization workspace and keeps
-          account access private.
+          {mode === "login"
+            ? "Use the email and password for your NIRMAQ account."
+            : "Email verification protects every organization workspace and keeps account access private."}
         </p>
-      </div>
-      <div className="live-tabs" aria-label="Account action">
-        <button
-          type="button"
-          className={mode === "register" || mode === "roles" ? "active" : ""}
-          onClick={() => {
-            setMode("roles");
-            setError("");
-            setNotice("");
-          }}
-        >
-          Create account
-        </button>
-        <button
-          type="button"
-          className={mode === "login" ? "active" : ""}
-          onClick={() => {
-            setMode("login");
-            setError("");
-            setNotice("");
-          }}
-        >
-          Sign in
-        </button>
       </div>
       <form onSubmit={submit} className="live-form">
         {(mode === "roles" || mode === "register") && (
@@ -395,8 +391,12 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
               type="email"
               required
               autoComplete="email"
+              placeholder="you@society.org"
               defaultValue={verificationEmailAddress}
             />
+            {mode === "login" && (
+              <small>Use the email address your account was opened with.</small>
+            )}
           </Field>
         )}
         {(mode === "otp" || mode === "login-otp") && (
@@ -415,9 +415,10 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
         )}
         {(mode === "register" || mode === "login" || mode === "reset") && (
           <Field label="Password">
+            <span className="nirmaq-password-wrap">
             <input
               name="password"
-              type="password"
+              type={showPassword ? "text" : "password"}
               minLength={mode === "login" ? 1 : 8}
               maxLength={128}
               required
@@ -425,6 +426,15 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
                 mode === "login" ? "current-password" : "new-password"
               }
             />
+            <button
+              type="button"
+              className="nirmaq-password-toggle"
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((current) => !current)}
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+            </span>
           </Field>
         )}
         {(mode === "reset" || mode === "register") && (
@@ -486,16 +496,29 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
           </p>
         )}
         {mode === "login" && (
-          <div className="live-auth-links">
-            <button type="button" onClick={() => setMode("forgot")}>
-              Forgot password?
-            </button>
-            <button type="button" onClick={() => setMode("resend")}>
-              Request verification code
-            </button>
-            <button type="button" onClick={() => setMode("otp")}>
-              Enter verification code
-            </button>
+          <div className="nirmaq-login-alternatives">
+            <p>
+              <button type="button" onClick={() => setMode("forgot")}>
+                Forgot your password?
+              </button>{" "}
+              Reset it by email.
+            </p>
+            <p className="nirmaq-two-step">
+              <ShieldCheck size={16} /> Two-step sign-in: after your password,
+              we email a six-digit code. Codes expire in 5 minutes and can be
+              used once.
+            </p>
+            <p className="nirmaq-verify-links">
+              Email not verified yet?{" "}
+              <button type="button" onClick={() => setMode("resend")}>
+                Request verification code
+              </button>{" "}
+              or{" "}
+              <button type="button" onClick={() => setMode("otp")}>
+                enter verification code
+              </button>
+              .
+            </p>
           </div>
         )}
         {(mode === "otp" || mode === "login-otp") && (
@@ -519,10 +542,44 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
           </div>
         )}
       </form>
-      <p className="live-note">
-        <ShieldCheck size={16} /> Organization profiles begin unverified. RENOVA
-        does not endorse or rank registrants.
+      {(mode === "roles" || mode === "register") && (
+        <p className="live-note">
+          <ShieldCheck size={16} /> Organization profiles begin unverified.
+          NIRMAQ does not endorse or rank registrants.
+        </p>
+      )}
+      {mode === "login" && (
+        <div className="nirmaq-new-visitor">
+          <strong>New to NIRMAQ?</strong>
+          <p>
+            Accounts are opened by our team. Start with the tentative
+            feasibility check or raise an enquiry.
+          </p>
+          <div>
+            <Link
+              className="nirmaq-new-primary"
+              href="/contact?subject=Society%20feasibility"
+            >
+              Check feasibility
+            </Link>
+            <Link className="nirmaq-new-secondary" href="/contact">
+              Raise an enquiry
+            </Link>
+          </div>
+        </div>
+      )}
+      {(mode === "roles" || mode === "register") && (
+        <div className="live-auth-links nirmaq-back-signin">
+          <button type="button" onClick={() => setMode("login")}>
+            Back to sign in
+          </button>
+        </div>
+      )}
+      <p className="nirmaq-login-footlinks">
+        <Link href="/">Back to website</Link> ·{" "}
+        <Link href="/contact">Help &amp; enquiry</Link>
       </p>
+      </div>
     </section>
   );
 }
@@ -2314,8 +2371,8 @@ export function LiveWorkspace() {
   return (
     <div className="live-workspace workspace-experience">
       <header className="live-header">
-        <Link href="/" className="live-logo">
-          RENOVA<small>MAKE NEW AGAIN</small>
+        <Link href="/" className="live-logo" aria-label="NIRMAQ home">
+          NIRMAQ
         </Link>
         {account ? (
           <>
@@ -2374,7 +2431,15 @@ export function LiveWorkspace() {
         )}
         <main id="main-content">
           {loading ? (
-            <p role="status">Opening your secure workspace…</p>
+            <div className="nirmaq-loading" role="status">
+              <span className="nirmaq-login-logo">NIRMAQ</span>
+              <p>Opening your secure workspace…</p>
+              <span className="nirmaq-loading-bar" aria-hidden="true" />
+              <small>
+                Taking long? Refresh the page or write to{" "}
+                <a href="mailto:info@nirmaq.in">info@nirmaq.in</a>.
+              </small>
+            </div>
           ) : !account ? (
             <>
               {requestedView !== "overview" && (
@@ -2503,7 +2568,7 @@ export function LiveWorkspace() {
           </Link>
         </nav>
       )}
-      <footer>RENOVA · A clearer path from opportunity to connection.</footer>
+      <footer>NIRMAQ · Society-first redevelopment guidance.</footer>
     </div>
   );
 }
