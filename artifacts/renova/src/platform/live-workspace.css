@@ -368,3 +368,230 @@
   }
   .live-profile-preview p{grid-template-columns:1fr;gap:4px}.live-nested-heading{align-items:flex-start;flex-direction:column}
 }
+
+/* NIRMAQ login redesign (stacked on PR #35) */
+.live-workspace.workspace-experience .workspace-account-layout {
+  max-width: 980px;
+}
+.live-workspace.workspace-experience .live-auth.nirmaq-login {
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.15fr);
+  font-family: "DM Sans", sans-serif;
+}
+.nirmaq-login-aside {
+  background: #141d39;
+  color: #faf7f1;
+  padding: clamp(28px, 4vw, 44px);
+  display: flex;
+  flex-direction: column;
+}
+.nirmaq-login-logo {
+  letter-spacing: 0.28em;
+  font-size: 14px;
+  font-weight: 700;
+}
+.live-workspace.workspace-experience .nirmaq-login-aside h2 {
+  font-family: "Playfair Display", serif;
+  font-size: clamp(30px, 3.4vw, 40px);
+  line-height: 1.12;
+  font-weight: 600;
+  color: #faf7f1;
+  margin: 44px 0 14px;
+}
+.nirmaq-login-aside p {
+  color: #cfd6e6;
+  font-size: 14.5px;
+  line-height: 1.65;
+  margin: 0 0 22px;
+}
+.nirmaq-login-aside ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 34px;
+  display: grid;
+  gap: 12px;
+  font-size: 13.5px;
+}
+.nirmaq-login-aside li::before {
+  content: "— ";
+  color: #c9a86a;
+  font-weight: 700;
+}
+.nirmaq-login-aside .nirmaq-login-help {
+  margin-top: auto;
+  border-top: 1px solid #33406b;
+  padding-top: 18px;
+  margin-bottom: 0;
+  font-size: 13px;
+}
+.live-workspace.workspace-experience .nirmaq-login-help a {
+  color: #faf7f1;
+  font-weight: 700;
+}
+.nirmaq-login-main {
+  padding: clamp(26px, 4vw, 42px);
+  background: #faf7f1;
+  min-width: 0;
+}
+.nirmaq-login-main .live-panel-intro > span {
+  color: #8a7a55;
+  letter-spacing: 0.24em;
+  font-size: 10.5px;
+}
+.nirmaq-login-main .live-panel-intro h2 {
+  font-family: "Playfair Display", serif;
+  font-size: clamp(28px, 3vw, 36px);
+  color: #141d39;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.nirmaq-login-main .live-field small {
+  color: #6c7382;
+  font-weight: 400;
+  font-size: 12px;
+}
+.nirmaq-password-wrap {
+  position: relative;
+  display: block;
+}
+.nirmaq-password-wrap input {
+  padding-right: 74px;
+}
+.nirmaq-password-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: none;
+  color: #141d39;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 8px;
+}
+.live-workspace.workspace-experience .nirmaq-login .live-primary {
+  width: 100%;
+  justify-self: stretch;
+  background: #141d39;
+  min-height: 50px;
+}
+.nirmaq-login-alternatives {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  color: #3c4666;
+}
+.nirmaq-login-alternatives p {
+  margin: 0;
+  line-height: 1.55;
+}
+.nirmaq-login-alternatives button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: #141d39;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.nirmaq-two-step {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: #f1ebdd;
+  border: 1px solid #e3ddcf;
+  border-radius: 10px;
+  padding: 11px 13px;
+}
+.nirmaq-two-step svg {
+  flex: none;
+  margin-top: 2px;
+}
+.nirmaq-new-visitor {
+  border-top: 1px solid #e3ddcf;
+  margin-top: 24px;
+  padding-top: 20px;
+}
+.nirmaq-new-visitor p {
+  color: #566174;
+  font-size: 13.5px;
+  line-height: 1.6;
+  margin: 7px 0 14px;
+}
+.nirmaq-new-visitor > div {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nirmaq-new-visitor a {
+  flex: 1;
+  min-width: 150px;
+  text-align: center;
+  border-radius: 9px;
+  padding: 11px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.nirmaq-new-primary {
+  background: #141d39;
+  color: #faf7f1 !important;
+}
+.nirmaq-new-secondary {
+  border: 1px solid #141d39;
+  color: #141d39 !important;
+}
+.nirmaq-back-signin {
+  margin-top: 18px;
+}
+.nirmaq-login-footlinks {
+  text-align: center;
+  font-size: 12px;
+  color: #8b8fa3;
+  margin: 20px 0 0;
+}
+.nirmaq-loading {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+  padding: 70px 20px;
+  color: #141d39;
+}
+.nirmaq-loading p {
+  margin: 0;
+  font-family: "Playfair Display", serif;
+  font-size: 24px;
+}
+.nirmaq-loading small {
+  color: #566174;
+}
+.nirmaq-loading-bar {
+  width: min(280px, 80%);
+  height: 4px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #141d39 40%, #e3ddcf 40%);
+  animation: nirmaq-loading-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes nirmaq-loading-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+@media (max-width: 760px) {
+  .live-workspace.workspace-experience .live-auth.nirmaq-login {
+    grid-template-columns: 1fr;
+  }
+  .live-workspace.workspace-experience .nirmaq-login-aside h2 {
+    margin-top: 26px;
+  }
+  .nirmaq-login-aside ul {
+    margin-bottom: 22px;
+  }
+}
