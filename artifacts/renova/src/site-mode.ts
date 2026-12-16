@@ -4,7 +4,8 @@
  * Set VITE_NIRMAQ_SITE_MODE in the existing Vercel `renova` project and
  * redeploy that same project:
  *   COMING_SOON — public routes show the Coming Soon page; the authorised
- *                 workspace at /platform/live remains available.
+ *                 workspace at /platform/live remains available and a
+ *                 signed-in ADMIN may preview the full website.
  *   LIVE        — the full existing public website is shown again.
  *
  * The default is deliberately COMING_SOON. Only an explicit LIVE value

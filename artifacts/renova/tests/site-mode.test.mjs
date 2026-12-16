@@ -8,6 +8,10 @@ import {
   resolveSiteMode,
   shouldShowComingSoon,
 } from "../src/site-mode.ts";
+import {
+  checkAdminPreviewAccess,
+  hasAdminPreviewAccess,
+} from "../src/admin-preview.ts";
 import { getCanonicalUrl, getPageMeta } from "../src/experience/page-meta.ts";
 import {
   comingSoonDiscoveryFiles,
@@ -66,17 +70,72 @@ test("site mode: exact owner-approved Coming Soon headlines", () => {
 
 test("site mode: App gate runs before public routes and legacy redirects", () => {
   const app = read("../src/App.tsx");
-  assert.match(app, /SITE_MODE === "LIVE" &&/);
+  assert.match(app, /effectiveSiteMode === "LIVE" &&/);
   assert.match(
     app,
-    /if \(shouldShowComingSoon\(pathname\)\) return <ComingSoonPage \/>;/,
+    /if \(shouldShowComingSoon\(pathname\) && !adminPreview\)/,
   );
+  assert.match(app, /Public visitors get Coming Soon immediately/);
+  assert.match(app, /return <ComingSoonPage \/>;/);
   assert.ok(
     app.indexOf("shouldShowComingSoon(pathname)") <
       app.indexOf('if (pathname === "/") return <MarketingHome />'),
   );
   assert.match(app, /if \(isAdminWorkspacePath\(pathname\)\)/);
   assert.match(app, /<LiveWorkspace \/>/);
+});
+
+test("admin preview: only a server-confirmed ADMIN role unlocks", async () => {
+  assert.equal(hasAdminPreviewAccess({ user: { role: "ADMIN" } }), true);
+  for (const payload of [
+    { user: { role: "SOCIETY" } },
+    { user: { role: "DEVELOPER" } },
+    { user: { role: "PMC" } },
+    { user: { role: "PROFESSIONAL" } },
+    { user: {} },
+    {},
+    null,
+    "ADMIN",
+  ]) {
+    assert.equal(hasAdminPreviewAccess(payload), false);
+  }
+
+  const calls = [];
+  const allowed = await checkAdminPreviewAccess(async (url, init) => {
+    calls.push({ url, init });
+    return {
+      ok: true,
+      json: async () => ({ user: { role: "ADMIN" } }),
+    };
+  });
+  assert.equal(allowed, true);
+  assert.equal(calls[0].url, "/api/auth/me");
+  assert.equal(calls[0].init.credentials, "same-origin");
+  assert.equal(calls[0].init.cache, "no-store");
+
+  assert.equal(
+    await checkAdminPreviewAccess(async () => ({
+      ok: false,
+      json: async () => ({ error: "Unauthorized" }),
+    })),
+    false,
+  );
+  assert.equal(
+    await checkAdminPreviewAccess(async () => {
+      throw new Error("offline");
+    }),
+    false,
+  );
+});
+
+test("admin preview: workspace exposes View website only to ADMIN", () => {
+  const app = read("../src/App.tsx");
+  const workspace = read("../src/platform/LiveWorkspace.tsx");
+  assert.match(app, /Admin preview — public visitors see Coming Soon/);
+  assert.match(app, /adminPreview \? "noindex, nofollow"/);
+  assert.match(workspace, /account\.role === "ADMIN" && \(/);
+  assert.match(workspace, /<Link href="\/">View website<\/Link>/);
+  assert.match(workspace, /ADMIN_PREVIEW_RECHECK_EVENT/);
 });
 
 test("site mode: Coming Soon metadata does not advertise restricted pages", () => {
