@@ -307,47 +307,6 @@ export function RenovaHome() {
               redevelopment professionals into one connected platform, with a
               clearer path from discovery to the next step.
             </p>
-            <div className="experience-founder">
-              <span className="experience-founder-mark" aria-hidden="true">
-                AP
-              </span>
-              <div>
-                <strong>Aziz Parihar</strong>
-                <span>Founder</span>
-              </div>
-            </div>
-          </div>
-          <div className="experience-founder-note">
-            <span className="experience-eyebrow">
-              FOUNDER&rsquo;S THOUGHT
-            </span>
-            <p>
-              With over 12 years of experience in the real estate and
-              construction industry, I, Aziz Parihar, Founder of NIRMAQ,
-              bring technical knowledge, practical experience and industry
-              understanding to redevelopment. A Diploma in Engineering
-              professional, I spent the first 7 years of my career in
-              construction — site execution, project coordination and
-              operations — followed by 5 years in redevelopment across
-              BMC, SRA and MHADA schemes.
-            </p>
-            <p>
-              My journey has covered business development, society
-              coordination, developer interactions and feasibility — and I
-              have seen the challenges societies face in choosing the right
-              developers.
-            </p>
-            <p>
-              This inspired me to create NIRMAQ — one ecosystem bringing
-              societies, developers, PMCs, architects, legal experts and
-              professionals together. My vision is to make redevelopment
-              simpler, more accessible and transparent. For me, NIRMAQ is
-              more than a business venture; it is a vision shaped by years
-              of experience.
-            </p>
-            <p className="experience-founder-note-sign">
-              — Aziz Parihar, Founder, NIRMAQ
-            </p>
           </div>
         </section>
         <section
@@ -412,4 +371,3 @@ export function RenovaHome() {
     </div>
   );
 }
-

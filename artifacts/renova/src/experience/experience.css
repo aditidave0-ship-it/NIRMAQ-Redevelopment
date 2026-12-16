@@ -421,47 +421,6 @@
   padding-top: 85px;
   padding-bottom: 60px;
 }
-.experience-founder {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  margin-top: 28px;
-}
-.experience-founder-mark {
-  height: 54px;
-  width: 54px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #141d39;
-  color: #f7f2ea;
-  font-size: 15px;
-}
-.experience-founder div {
-  display: flex;
-  flex-direction: column;
-}
-.experience-founder div span {
-  font-size: 13px;
-  color: #566174;
-}
-.experience-founder-note {
-  grid-column: 1 / -1;
-  margin-top: 12px;
-  padding-top: 44px;
-  border-top: 1px solid #e3ddcf;
-}
-.experience-founder-note p {
-  max-width: 860px;
-  font-size: 16px;
-  line-height: 1.75;
-  margin-bottom: 18px;
-}
-.experience-founder-note-sign {
-  font-weight: 600;
-  color: #141d39;
-}
 .experience-contact-section {
   border-top: 1px solid #e3ddcf;
   display: grid;

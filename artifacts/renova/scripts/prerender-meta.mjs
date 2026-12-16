@@ -43,6 +43,11 @@ import {
   getCanonicalUrl,
   getPageMeta,
 } from "../src/experience/page-meta.ts";
+import {
+  COMING_SOON_HEADLINE,
+  COMING_SOON_SUPPORTING_HEADLINE,
+  resolveSiteMode,
+} from "../src/site-mode.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = join(root, "dist", "public");
@@ -83,9 +88,9 @@ function replaceCanonical(html, href) {
  * Exported so tests/page-meta.test.mjs can assert the substitutions
  * without running a build.
  */
-export function substituteMetaHtml(shell, pathname) {
-  const meta = getPageMeta(pathname);
-  const canonical = getCanonicalUrl(pathname);
+export function substituteMetaHtml(shell, pathname, mode = "LIVE") {
+  const meta = getPageMeta(pathname, mode);
+  const canonical = getCanonicalUrl(pathname, mode);
   const ogImage = meta.ogImage ?? SITE_OG_IMAGE;
   const ogType = meta.ogType ?? "website";
   let html = shell;
@@ -131,6 +136,49 @@ export function sitemapRoutes() {
   return locs.map((loc) => new URL(loc).pathname);
 }
 
+
+/**
+ * Routes to bake for the selected public-site mode. LIVE preserves the full
+ * existing prerender. COMING_SOON bakes the homepage and the authorised
+ * workspace shell; Vercel's SPA fallback serves the Coming Soon shell for
+ * restricted public routes, while /platform/live remains available.
+ */
+export function prerenderRoutes(mode, ecosystemProfileRoutes = []) {
+  if (mode === "COMING_SOON") return ["/", "/platform/live"];
+  return [
+    ...new Set([
+      ...sitemapRoutes(),
+      "/privacy",
+      "/terms",
+      "/grievance",
+      ...ecosystemProfileRoutes,
+    ]),
+  ];
+}
+
+/**
+ * Discovery files for COMING_SOON mode. The full sitemap/llms files in
+ * public/ remain untouched for LIVE mode; the build overwrites only the
+ * copies in dist/public so crawlers are not handed the restricted route
+ * list while the public site is temporarily closed.
+ */
+export function comingSoonDiscoveryFiles() {
+  return {
+    "sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://nirmaq.in/</loc><priority>1.0</priority></url>
+</urlset>
+`,
+    "llms.txt": `# NIRMAQ
+
+> ${COMING_SOON_HEADLINE} ${COMING_SOON_SUPPORTING_HEADLINE}
+> Contact: info@nirmaq.in.
+
+- [NIRMAQ](https://nirmaq.in/)
+`,
+  };
+}
+
 async function main() {
   const shell = readFileSync(shellPath, "utf8");
   // The SSR bundle is imported dynamically so the test suite can import
@@ -148,25 +196,19 @@ async function main() {
     );
   }
   const { render, ecosystemProfileRoutes } = serverEntry;
-  // Noindex legal drafts are out of the sitemap but still prerendered,
-  // so crawlers see their own tags (and the noindex) without JavaScript.
-  // Ecosystem profiles are indexable static directory entries that are
-  // not in the sitemap; they prerender from the same static data the
-  // directory page uses — no API fetch, no stale/fake data.
-  const routes = [
-    ...new Set([
-      ...sitemapRoutes(),
-      "/privacy",
-      "/terms",
-      "/grievance",
-      ...ecosystemProfileRoutes,
-    ]),
-  ];
+  const mode = resolveSiteMode(process.env.VITE_NIRMAQ_SITE_MODE);
+  // In LIVE mode, noindex legal drafts are out of the sitemap but still
+  // prerendered, so crawlers see their own tags (and the noindex) without
+  // JavaScript. Ecosystem profiles are indexable static directory entries
+  // that are not in the sitemap; they prerender from the same static data
+  // the directory page uses — no API fetch, no stale/fake data.
+  // In COMING_SOON mode only the homepage and workspace shell are baked.
+  const routes = prerenderRoutes(mode, ecosystemProfileRoutes);
   for (const route of routes) {
     const outDir = route === "/" ? distDir : join(distDir, route.slice(1));
     mkdirSync(outDir, { recursive: true });
     const html = injectBodyHtml(
-      substituteMetaHtml(shell, route),
+      substituteMetaHtml(shell, route, mode),
       render(route),
       route,
     );
@@ -175,18 +217,27 @@ async function main() {
   // 404 page: noindex, homepage canonical, real not-found body. See the
   // header note: this file alone does not change the HTTP status of
   // unknown paths while the SPA rewrite stands.
-  let notFound = substituteMetaHtml(shell, "/");
-  notFound = replaceTitle(notFound, "NIRMAQ | Page Not Found");
-  notFound = replaceMeta(notFound, "name", "description", SITE_DESCRIPTION);
+  let notFound = substituteMetaHtml(shell, "/", mode);
+  if (mode === "LIVE") {
+    notFound = replaceTitle(notFound, "NIRMAQ | Page Not Found");
+    notFound = replaceMeta(notFound, "name", "description", SITE_DESCRIPTION);
+  }
   if (!/<meta\s+name="robots"/.test(notFound)) {
     throw new Error('prerender: shell is missing <meta name="robots">');
   }
   notFound = replaceMeta(notFound, "name", "robots", "noindex, follow");
   notFound = injectBodyHtml(notFound, render("/404"), "/404");
   writeFileSync(join(distDir, "404.html"), notFound);
+  if (mode === "COMING_SOON") {
+    for (const [filename, contents] of Object.entries(
+      comingSoonDiscoveryFiles(),
+    )) {
+      writeFileSync(join(distDir, filename), contents);
+    }
+  }
   // eslint-disable-next-line no-console
   console.log(
-    `prerender-meta: wrote ${routes.length} route pages + 404.html ` +
+    `prerender-meta: mode=${mode}; wrote ${routes.length} route pages + 404.html ` +
       `(meta + prerendered body) into ${distDir}`,
   );
 }
