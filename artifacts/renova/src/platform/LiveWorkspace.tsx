@@ -21,6 +21,7 @@ import {
   registrationParticipant,
 } from "../experience/roles";
 import { workspaceApi as api, WorkspaceApiError } from "./workspace-api";
+import { ADMIN_PREVIEW_RECHECK_EVENT } from "../admin-preview";
 import {
   PRIVACY_REQUEST_STATUS_LABELS,
   privacyAdminNextStatuses,
@@ -2702,6 +2703,7 @@ export function LiveWorkspace() {
     try {
       await api("/auth/logout", { method: "POST", body: "{}" });
       setAccount(null);
+      window.dispatchEvent(new Event(ADMIN_PREVIEW_RECHECK_EVENT));
       navigate("/platform/live?mode=login");
     } catch (cause) {
       setServiceError(
@@ -2810,6 +2812,9 @@ export function LiveWorkspace() {
         </Link>
         {account ? (
           <>
+            {account.role === "ADMIN" && (
+              <Link href="/">View website</Link>
+            )}
             <span>
               {account.displayName} ·{" "}
               {account.role === "PROFESSIONAL"
@@ -2893,6 +2898,9 @@ export function LiveWorkspace() {
               <AccountForm
                 onSignedIn={(user) => {
                   setAccount(user);
+                  window.dispatchEvent(
+                    new Event(ADMIN_PREVIEW_RECHECK_EVENT),
+                  );
                   setServiceError("");
                   navigate(
                     `/platform/live${requestedView !== "overview" ? `?view=${requestedView}` : ""}`,

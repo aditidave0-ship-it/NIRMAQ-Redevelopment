@@ -5,6 +5,11 @@ import {
   shouldShowComingSoon,
   SITE_MODE,
 } from "./site-mode";
+import {
+  ADMIN_PREVIEW_RECHECK_EVENT,
+  checkAdminPreviewAccess,
+  type AdminPreviewAccess,
+} from "./admin-preview";
 import { BRAND_NAME, CONTACT_EMAIL } from "./brand";
 import { ExperienceFooter, ExperienceHeader } from "./experience/Header";
 import { ContactPage } from "./experience/ContactForm";
@@ -2482,11 +2487,22 @@ function setMetaTag(
   tag.setAttribute("content", content);
 }
 
-function Router() {
+function Router({
+  adminPreviewAccess,
+}: {
+  adminPreviewAccess: AdminPreviewAccess;
+}) {
   const [location, navigate] = useLocation();
   const pathname = location.split("?")[0];
+  const adminPreview =
+    SITE_MODE === "COMING_SOON" &&
+    adminPreviewAccess === "allowed" &&
+    !isAdminWorkspacePath(pathname);
+  const effectiveSiteMode = SITE_MODE === "LIVE" || adminPreview
+    ? "LIVE"
+    : "COMING_SOON";
   const legacyApplication =
-    SITE_MODE === "LIVE" &&
+    effectiveSiteMode === "LIVE" &&
     (pathname === "/platform" ||
       (pathname.startsWith("/platform/") &&
         !isAdminWorkspacePath(pathname)) ||
@@ -2515,10 +2531,14 @@ function Router() {
   // (scripts/prerender-meta.mjs) writes the same tags into static HTML
   // per route, which is what fixes link previews.
   useEffect(() => {
-    const meta = getPageMeta(pathname, SITE_MODE);
-    const canonicalUrl = getCanonicalUrl(pathname, SITE_MODE);
+    const meta = getPageMeta(pathname, effectiveSiteMode);
+    const canonicalUrl = getCanonicalUrl(pathname, effectiveSiteMode);
     document.title = meta.title;
-    setMetaTag("name", "robots", meta.robots ?? "index, follow");
+    setMetaTag(
+      "name",
+      "robots",
+      adminPreview ? "noindex, nofollow" : (meta.robots ?? "index, follow"),
+    );
     const description = document.querySelector('meta[name="description"]');
     if (description) description.setAttribute("content", meta.description);
     const canonical = document.querySelector('link[rel="canonical"]');
@@ -2531,12 +2551,17 @@ function Router() {
     setMetaTag("name", "twitter:title", meta.title);
     setMetaTag("name", "twitter:description", meta.description);
     setMetaTag("name", "twitter:image", meta.ogImage ?? SITE_OG_IMAGE);
-  }, [pathname]);
+  }, [pathname, effectiveSiteMode, adminPreview]);
   // Owner-controlled COMING_SOON / LIVE switch (see src/site-mode.ts).
-  // In COMING_SOON mode every public route shows the same temporary page;
-  // only the existing authorised workspace remains reachable. The full
-  // site, API and database are preserved and return unchanged in LIVE mode.
-  if (shouldShowComingSoon(pathname)) return <ComingSoonPage />;
+  // In COMING_SOON mode public visitors see the same temporary page and
+  // only the existing authorised workspace remains reachable. A signed-in
+  // ADMIN may preview the preserved full website; the check is made
+  // against the server session and fails closed for everyone else.
+  if (shouldShowComingSoon(pathname) && !adminPreview) {
+    // Public visitors get Coming Soon immediately while the admin-session
+    // check runs; only a confirmed ADMIN swaps to the full website.
+    return <ComingSoonPage />;
+  }
   if (legacyApplication)
     return <LoadingPage label="Opening your NIRMAQ workspace" />;
   if (pathname === "/") return <MarketingHome />;
@@ -2606,17 +2631,67 @@ function Router() {
   );
 }
 
+function AdminPreviewBanner({
+  adminPreviewAccess,
+}: {
+  adminPreviewAccess: AdminPreviewAccess;
+}) {
+  const [location] = useLocation();
+  const pathname = location.split("?")[0];
+  if (
+    SITE_MODE !== "COMING_SOON" ||
+    adminPreviewAccess !== "allowed" ||
+    isAdminWorkspacePath(pathname)
+  )
+    return null;
+
+  return (
+    <div className="nirmaq-admin-preview-banner" role="status">
+      <span>Admin preview — public visitors see Coming Soon</span>
+      <Link href="/platform/live">Back to workspace</Link>
+    </div>
+  );
+}
+
 function App() {
+  const [adminPreviewAccess, setAdminPreviewAccess] =
+    useState<AdminPreviewAccess>(
+      SITE_MODE === "COMING_SOON" ? "checking" : "denied",
+    );
+
   // GA4 is prepared but OFF: initAnalytics() loads nothing unless a visitor
   // accepted analytics AND a Measurement ID is configured (see lib/analytics).
   useEffect(() => {
     if (SITE_MODE === "LIVE") initAnalytics();
   }, []);
 
+  useEffect(() => {
+    if (SITE_MODE !== "COMING_SOON") return;
+    let active = true;
+
+    const recheck = () => {
+      setAdminPreviewAccess("checking");
+      void checkAdminPreviewAccess().then((allowed) => {
+        if (active) setAdminPreviewAccess(allowed ? "allowed" : "denied");
+      });
+    };
+    const sessionExpired = () => setAdminPreviewAccess("denied");
+
+    recheck();
+    window.addEventListener(ADMIN_PREVIEW_RECHECK_EVENT, recheck);
+    window.addEventListener("renova-session-expired", sessionExpired);
+    return () => {
+      active = false;
+      window.removeEventListener(ADMIN_PREVIEW_RECHECK_EVENT, recheck);
+      window.removeEventListener("renova-session-expired", sessionExpired);
+    };
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Router />
+        <Router adminPreviewAccess={adminPreviewAccess} />
+        <AdminPreviewBanner adminPreviewAccess={adminPreviewAccess} />
         <Toaster />
         {SITE_MODE === "LIVE" && <AnalyticsConsentBanner />}
       </TooltipProvider>
