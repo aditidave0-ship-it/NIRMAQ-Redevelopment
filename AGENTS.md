@@ -17,7 +17,7 @@ These standing instructions reflect the owner's decisions. Follow them for all w
 - Preserve the approved homepage and local intro video deployed through PR #25.
 - The intro uses artifacts/renova/public/renova-intro.mp4. Do not replace, regenerate, shorten, recolor, crop, blur, cover, erase watermarks from, or otherwise alter its content.
 - Preserve full-screen playback, muted autoplay, playsInline, Skip Intro, playback-end navigation and the existing 820 ms exit transition.
-- Founder information is Aziz Parihar — Founder. Do not name Aditi Dave as Founder/Co-Founder or invent biographies or credentials.
+- Owner direction (16 Dec 2026): do not show a founder name, Founder's Thought/Message, or founder biography on the public website unless the owner explicitly restores them. Do not name Aditi Dave as Founder/Co-Founder or invent biographies or credentials.
 
 ## Production and release boundaries
 - Keep public registration CLOSED and retain the reviewed release-control mechanism.

@@ -1,4 +1,10 @@
 import { RenovaHome } from "./experience/Home";
+import { ComingSoonPage } from "./experience/ComingSoon";
+import {
+  isAdminWorkspacePath,
+  shouldShowComingSoon,
+  SITE_MODE,
+} from "./site-mode";
 import { BRAND_NAME, CONTACT_EMAIL } from "./brand";
 import { ExperienceFooter, ExperienceHeader } from "./experience/Header";
 import { ContactPage } from "./experience/ContactForm";
@@ -1350,11 +1356,6 @@ const publicPageMap: Record<string, PublicPageData> = {
       "NIRMAQ is a focused platform connecting housing societies, developers, PMCs, architects, legal advisors and specialists.",
     highlights: [
       {
-        title: "Aziz Parihar — Founder",
-        detail:
-          "Founder of NIRMAQ · 12+ years in real estate, construction and redevelopment across BMC, SRA and MHADA schemes.",
-      },
-      {
         title: "Our purpose",
         detail:
           "Make redevelopment easier to understand, compare and progress.",
@@ -2485,13 +2486,15 @@ function Router() {
   const [location, navigate] = useLocation();
   const pathname = location.split("?")[0];
   const legacyApplication =
-    pathname === "/platform" ||
-    (pathname.startsWith("/platform/") && pathname !== "/platform/live") ||
-    pathname.startsWith("/dashboard/") ||
-    pathname === "/workspace" ||
-    pathname.startsWith("/project/") ||
-    pathname === "/assessment" ||
-    pathname.startsWith("/projects");
+    SITE_MODE === "LIVE" &&
+    (pathname === "/platform" ||
+      (pathname.startsWith("/platform/") &&
+        !isAdminWorkspacePath(pathname)) ||
+      pathname.startsWith("/dashboard/") ||
+      pathname === "/workspace" ||
+      pathname.startsWith("/project/") ||
+      pathname === "/assessment" ||
+      pathname.startsWith("/projects"));
   useEffect(() => {
     if (!legacyApplication) return;
     const view =
@@ -2512,8 +2515,8 @@ function Router() {
   // (scripts/prerender-meta.mjs) writes the same tags into static HTML
   // per route, which is what fixes link previews.
   useEffect(() => {
-    const meta = getPageMeta(pathname);
-    const canonicalUrl = getCanonicalUrl(pathname);
+    const meta = getPageMeta(pathname, SITE_MODE);
+    const canonicalUrl = getCanonicalUrl(pathname, SITE_MODE);
     document.title = meta.title;
     setMetaTag("name", "robots", meta.robots ?? "index, follow");
     const description = document.querySelector('meta[name="description"]');
@@ -2529,6 +2532,11 @@ function Router() {
     setMetaTag("name", "twitter:description", meta.description);
     setMetaTag("name", "twitter:image", meta.ogImage ?? SITE_OG_IMAGE);
   }, [pathname]);
+  // Owner-controlled COMING_SOON / LIVE switch (see src/site-mode.ts).
+  // In COMING_SOON mode every public route shows the same temporary page;
+  // only the existing authorised workspace remains reachable. The full
+  // site, API and database are preserved and return unchanged in LIVE mode.
+  if (shouldShowComingSoon(pathname)) return <ComingSoonPage />;
   if (legacyApplication)
     return <LoadingPage label="Opening your NIRMAQ workspace" />;
   if (pathname === "/") return <MarketingHome />;
@@ -2538,7 +2546,7 @@ function Router() {
         <Stage0Spike />
       </Suspense>
     );
-  if (pathname === "/platform/live")
+  if (isAdminWorkspacePath(pathname))
     return (
       <Suspense
         fallback={<LoadingPage label="Opening your NIRMAQ workspace" />}
@@ -2602,7 +2610,7 @@ function App() {
   // GA4 is prepared but OFF: initAnalytics() loads nothing unless a visitor
   // accepted analytics AND a Measurement ID is configured (see lib/analytics).
   useEffect(() => {
-    initAnalytics();
+    if (SITE_MODE === "LIVE") initAnalytics();
   }, []);
 
   return (
@@ -2610,7 +2618,7 @@ function App() {
       <TooltipProvider>
         <Router />
         <Toaster />
-        <AnalyticsConsentBanner />
+        {SITE_MODE === "LIVE" && <AnalyticsConsentBanner />}
       </TooltipProvider>
     </QueryClientProvider>
   );

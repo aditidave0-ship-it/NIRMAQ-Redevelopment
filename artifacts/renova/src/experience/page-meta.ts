@@ -18,6 +18,13 @@
  * table, so crawlers that do not run JavaScript see per-route tags too.
  */
 
+import {
+  COMING_SOON_HEADLINE,
+  COMING_SOON_SUPPORTING_HEADLINE,
+  isAdminWorkspacePath,
+  type SiteMode,
+} from "../site-mode.ts";
+
 export const SITE_TITLE = "NIRMAQ | Redevelopment, Reimagined";
 
 export const SITE_DESCRIPTION =
@@ -205,7 +212,7 @@ const PAGE_META: Record<string, PageMeta> = {
   "/about": {
     title: "NIRMAQ | About",
     description:
-      "About NIRMAQ and founder Aziz Parihar — an independent redevelopment consultant connecting Mumbai housing societies, developers, PMCs and professionals.",
+      "About NIRMAQ — an independent redevelopment consultant connecting Mumbai housing societies, developers, PMCs and professionals.",
   },
   "/success-stories": {
     title: "NIRMAQ | Success Stories",
@@ -214,8 +221,40 @@ const PAGE_META: Record<string, PageMeta> = {
   },
 };
 
-/** The search title and description for a route. Unknown routes get the site default — never an empty title. */
-export function getPageMeta(pathname: string): PageMeta {
+/**
+ * The search title and description for a route. Unknown routes get the site
+ * default — never an empty title.
+ *
+ * In COMING_SOON mode every restricted public route describes only the
+ * Coming Soon page. The homepage remains indexable as the brand's temporary
+ * public face; restricted routes are noindex so their full-site titles and
+ * descriptions do not keep presenting pages visitors cannot open. The
+ * authorised workspace remains noindex in both modes.
+ */
+export function getPageMeta(
+  pathname: string,
+  mode: SiteMode = "LIVE",
+): PageMeta {
+  if (isAdminWorkspacePath(pathname)) {
+    return {
+      title: "NIRMAQ | Workspace",
+      description: "Authorised NIRMAQ workspace.",
+      ogImage: SITE_OG_IMAGE,
+      ogType: "website",
+      robots: "noindex, follow",
+    };
+  }
+
+  if (mode === "COMING_SOON") {
+    return {
+      title: "NIRMAQ | Coming Soon",
+      description: `${COMING_SOON_HEADLINE} ${COMING_SOON_SUPPORTING_HEADLINE}`,
+      ogImage: SITE_OG_IMAGE,
+      ogType: "website",
+      robots: pathname === "/" ? "index, follow" : "noindex, follow",
+    };
+  }
+
   const known = PAGE_META[pathname];
   const meta = known ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
   return {
@@ -234,6 +273,16 @@ export function getPageMeta(pathname: string): PageMeta {
 }
 
 /** The canonical URL for a route — the one address Google should index for it. */
-export function getCanonicalUrl(pathname: string): string {
+export function getCanonicalUrl(
+  pathname: string,
+  mode: SiteMode = "LIVE",
+): string {
+  if (
+    mode === "COMING_SOON" &&
+    pathname !== "/" &&
+    !isAdminWorkspacePath(pathname)
+  ) {
+    return "https://nirmaq.in/";
+  }
   return `https://nirmaq.in${pathname === "/" ? "/" : pathname}`;
 }

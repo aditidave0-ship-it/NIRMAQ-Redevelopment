@@ -1,0 +1,60 @@
+.nirmaq-coming-soon {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 6vw, 72px);
+  color: #141d39;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(20, 29, 57, 0.08), transparent 34rem),
+    #f7f2ea;
+  font-family: "DM Sans", system-ui, sans-serif;
+}
+
+.nirmaq-coming-soon-card {
+  width: min(100%, 880px);
+  text-align: center;
+}
+
+.nirmaq-coming-soon-logo {
+  width: min(300px, 72vw);
+  height: auto;
+  margin: 0 auto clamp(44px, 8vh, 76px);
+  display: block;
+}
+
+.nirmaq-coming-soon-eyebrow {
+  margin: 0 0 20px;
+  font-family: "DM Mono", ui-monospace, monospace;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.nirmaq-coming-soon h1 {
+  margin: 0;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: clamp(2.65rem, 8vw, 6.5rem);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.nirmaq-coming-soon-supporting {
+  margin: clamp(24px, 4vh, 36px) auto 0;
+  font-size: clamp(1.05rem, 2.4vw, 1.45rem);
+  line-height: 1.45;
+  color: #465069;
+}
+
+@media (max-width: 560px) {
+  .nirmaq-coming-soon {
+    padding: 28px 22px;
+  }
+
+  .nirmaq-coming-soon-logo {
+    width: min(240px, 72vw);
+    margin-bottom: 48px;
+  }
+}
