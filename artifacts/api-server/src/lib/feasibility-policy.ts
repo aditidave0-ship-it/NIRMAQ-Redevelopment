@@ -74,6 +74,38 @@ export function requiresMissingInformation(status: FeasibilityStatus): boolean {
   return status === "MORE_INFORMATION_REQUIRED";
 }
 
+// Audit 20 Dec 2026 (workstream C) — every assessment text field is
+// optional in the schema, so an assessment row can exist with no
+// substantive content at all. Publishing must require at least one
+// non-empty professional field; otherwise the society is told
+// "Assessment ready" and shown an empty assessment. Assumptions and
+// documents-reviewed alone do not count: they support an assessment,
+// they are not one.
+export const ASSESSMENT_CONTENT_FIELDS = [
+  "existingProperty",
+  "plotInformation",
+  "existingBuiltUpArea",
+  "applicablePlanningInputs",
+  "potentialDevelopmentInputs",
+  "rehabilitationRequirement",
+  "potentialSaleComponent",
+  "parkingAmenityConsiderations",
+  "keyConstraints",
+  "professionalNotes",
+] as const;
+
+export type AssessmentContentField =
+  (typeof ASSESSMENT_CONTENT_FIELDS)[number];
+
+export function assessmentHasPublishableContent(
+  assessment: Partial<Record<AssessmentContentField, string | null>>,
+): boolean {
+  return ASSESSMENT_CONTENT_FIELDS.some((field) => {
+    const value = assessment[field];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+}
+
 export function documentContentMatchesType(
   bytes: Uint8Array,
   contentType: string,

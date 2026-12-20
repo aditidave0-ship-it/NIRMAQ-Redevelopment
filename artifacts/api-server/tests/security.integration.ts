@@ -719,6 +719,38 @@ try {
     409,
   );
   checks++;
+  // Audit 20 Dec 2026 (workstream C) — re-expressing after withdrawal
+  // reactivates the same interest row for society review instead of
+  // answering 409 forever; a second live expression still conflicts.
+  const reexpressed = await request(
+    `/opportunities/${opportunity.id}/interests`,
+    "POST",
+    dev.cookie,
+    { message: "TEST ONLY re-expressed after withdrawal" },
+  );
+  assert.equal(reexpressed.status, 201);
+  checks++;
+  const reexpressedInterest = ((await reexpressed.json()) as any).interest;
+  assert.equal(reexpressedInterest.id, devInterest.id);
+  assert.equal(reexpressedInterest.status, "PENDING");
+  assert.equal(reexpressedInterest.reviewStatus, "RECEIVED");
+  assert.equal(
+    reexpressedInterest.message,
+    "TEST ONLY re-expressed after withdrawal",
+  );
+  checks += 4;
+  assert.equal(
+    (
+      await request(
+        `/opportunities/${opportunity.id}/interests`,
+        "POST",
+        dev.cookie,
+        {},
+      )
+    ).status,
+    409,
+  );
+  checks++;
   // --- Prompt J Run 4 (N3): opportunity quota + publish gate -----------
   // Creation had no quota and publish:true went straight to the public
   // directory. Now: 5/day per society, 5 open per society, and
@@ -1162,6 +1194,50 @@ try {
       )
     ).status,
     409,
+  );
+  checks++;
+  // Audit 20 Dec 2026 (workstream C) — an assessment row with every
+  // optional field empty exists but must not publish as
+  // "Assessment ready", and documentsReviewed may only name
+  // documents uploaded for this request.
+  assert.equal(
+    (
+      await request(
+        `/admin/feasibility/${feasibility.id}/assessment`,
+        "PUT",
+        adminCookie,
+        { assumptions: [], documentsReviewed: [] },
+      )
+    ).status,
+    200,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/admin/feasibility/${feasibility.id}/publish`,
+        "POST",
+        adminCookie,
+        {},
+      )
+    ).status,
+    409,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request(
+        `/admin/feasibility/${feasibility.id}/assessment`,
+        "PUT",
+        adminCookie,
+        {
+          professionalNotes: "TEST ONLY assessment with a foreign document",
+          assumptions: [],
+          documentsReviewed: ["00000000-0000-4000-8000-000000000001"],
+        },
+      )
+    ).status,
+    400,
   );
   checks++;
   assert.equal(
