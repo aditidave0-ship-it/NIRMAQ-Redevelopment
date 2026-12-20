@@ -51,6 +51,10 @@ import {
   verifyAuthChallengeToken,
 } from "../lib/auth-challenge";
 import { logger } from "../lib/logger";
+import {
+  isCommonOrPatternedPassword,
+  PASSWORD_POLICY_MESSAGE,
+} from "../lib/password-policy";
 import { pool, requireDb } from "@workspace/db";
 import {
   authSessions,
@@ -76,7 +80,19 @@ const emailSchema = z
   .email()
   .max(320)
   .transform((email) => email.toLowerCase());
-const passwordSchema = z.string().min(8).max(128);
+// Video 4 gap (20 Dec 2026): the 8-character floor alone accepted
+// "password123" and "qwertyui". Every password SET (register, reset,
+// change) shares this schema, so common/patterned passwords are refused
+// server-side in one place. Login does not use it — an existing password
+// keeps working until its owner changes it. Raising the floor itself is
+// an owner decision and is not done here.
+const passwordSchema = z
+  .string()
+  .min(8)
+  .max(128)
+  .refine((password) => !isCommonOrPatternedPassword(password), {
+    message: PASSWORD_POLICY_MESSAGE,
+  });
 const registrationSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
@@ -90,6 +106,22 @@ const registrationSchema = z.object({
   ageAttestation: z.literal(true, {
     message: "You must confirm you are at least 18 years old",
   }),
+}).superRefine((input, ctx) => {
+  // A password built from the account's own email/name/organisation is
+  // guessable from public details; only registration knows all three.
+  if (
+    isCommonOrPatternedPassword(input.password, {
+      email: input.email,
+      displayName: input.displayName,
+      organizationName: input.organizationName,
+    })
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["password"],
+      message: PASSWORD_POLICY_MESSAGE,
+    });
+  }
 });
 const loginSchema = z.object({
   email: emailSchema,
