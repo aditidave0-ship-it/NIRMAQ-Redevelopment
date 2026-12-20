@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import enquiriesRouter, { enquirySchema } from "./enquiries";
+import enquiriesRouter, {
+  adminEnquiryQuerySchema,
+  enquirySchema,
+} from "./enquiries";
 
 function routeMethods(router: unknown) {
   return (
@@ -34,6 +37,25 @@ test("public submission and protected admin enquiry routes are registered", () =
   assert.equal(routes.includes("GET /admin/enquiries"), true);
   assert.equal(routes.includes("PATCH /admin/enquiries/:id"), true);
   assert.equal(routes.includes("GET /admin/enquiries/:id/history"), true);
+  assert.equal(routes.includes("GET /admin/team-members"), true);
+});
+
+test("admin queue filters accept source and actor type, reject unknown", () => {
+  const parsed = adminEnquiryQuerySchema.parse({
+    status: "NEW",
+    source: "FEASIBILITY_DETAILED",
+    actorType: "Housing Society",
+  });
+  assert.equal(parsed.source, "FEASIBILITY_DETAILED");
+  assert.equal(parsed.actorType, "Housing Society");
+  assert.equal(
+    adminEnquiryQuerySchema.safeParse({ source: "UNTRUSTED" }).success,
+    false,
+  );
+  assert.equal(
+    adminEnquiryQuerySchema.safeParse({ actorType: "Investor" }).success,
+    false,
+  );
 });
 
 test("website remains the default enquiry source", () => {

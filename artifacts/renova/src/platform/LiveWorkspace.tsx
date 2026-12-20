@@ -31,6 +31,15 @@ import {
 } from "./privacy-queue";
 import { OpportunityEditor } from "./OpportunityEditor";
 import { SocietyFeasibility, AdminFeasibility } from "./FeasibilityWorkspace";
+import {
+  ENQUIRY_SOURCE_FILTERS,
+  buildAdminEnquiryQuery,
+  enquiryHistoryLabel,
+  enquirySourceLabel,
+  mergeEnquiryUpdate,
+  type AdminEnquiry,
+  type EnquiryHistoryEntry,
+} from "./admin-enquiries";
 import "./workspace-experience.css";
 import "./live-workspace.css";
 
@@ -107,20 +116,7 @@ type Profile = Record<string, unknown> & {
   portfolio?: PortfolioEntry[];
   credentials?: Credential[];
 };
-type Enquiry = {
-  id: string;
-  reference: string;
-  name: string;
-  organizationName: string;
-  email: string;
-  phone: string;
-  city: string;
-  actorType: string;
-  experienceYears: number | null;
-  message: string;
-  status: string;
-  createdAt: string;
-};
+type Enquiry = AdminEnquiry;
 
 function Field({
   label,
@@ -1742,6 +1738,16 @@ function AdminView() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [members, setMembers] = useState<
+    Array<{ id: string; displayName: string; email: string }>
+  >([]);
+  const [history, setHistory] = useState<
+    Record<string, EnquiryHistoryEntry[]>
+  >({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [jobs, setJobs] = useState<
     Array<{
       id: string;
@@ -1765,36 +1771,79 @@ function AdminView() {
       );
     }
   }
-  async function updateStatus(id: string, status: string) {
+  // PATCH returns only changed columns; merge over the existing item so
+  // name/message/contact are never wiped from the card (audit 20 Dec 2026).
+  async function patchEnquiry(
+    id: string,
+    body: Record<string, unknown>,
+  ): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ enquiry: Enquiry }>(`/admin/enquiries/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
-      setItems((current) =>
-        current.map((item) => (item.id === id ? result.enquiry : item)),
+      const result = await api<{ enquiry: Partial<Enquiry> }>(
+        `/admin/enquiries/${id}`,
+        { method: "PATCH", body: JSON.stringify(body) },
       );
+      setItems((current) =>
+        current.map((item) =>
+          item.id === id ? mergeEnquiryUpdate(item, result.enquiry) : item,
+        ),
+      );
+      return true;
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to update enquiry.",
+      );
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function loadHistory(id: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ history: EnquiryHistoryEntry[] }>(
+        `/admin/enquiries/${id}/history`,
+      );
+      setHistory((current) => ({ ...current, [id]: result.history }));
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Unable to load enquiry history.",
       );
     } finally {
       setBusy(false);
     }
   }
-
-  useEffect(() => {
-    void api<{ enquiries: Enquiry[] }>("/admin/enquiries")
-      .then((result) => setItems(result.enquiries))
-      .catch((cause) =>
+  const loadEnquiries = useCallback(
+    async (filters: { status: string; source: string; search: string }) => {
+      setLoading(true);
+      setError("");
+      try {
+        const result = await api<{ enquiries: Enquiry[] }>(
+          `/admin/enquiries${buildAdminEnquiryQuery(filters)}`,
+        );
+        setItems(result.enquiries);
+      } catch (cause) {
         setError(
-          cause instanceof Error ? cause.message : "Unable to load enquiries.",
-        ),
-      )
-      .finally(() => setLoading(false));
-  }, []);
+          cause instanceof Error
+            ? cause.message
+            : "Unable to load enquiries.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+  useEffect(() => {
+    void loadEnquiries({ status: "", source: "", search: "" });
+    void api<{ members: typeof members }>("/admin/team-members")
+      .then((result) => setMembers(result.members))
+      .catch(() => setMembers([]));
+  }, [loadEnquiries]);
   return (
     <section className="live-panel">
       <div className="live-panel-intro">
@@ -1810,9 +1859,56 @@ function AdminView() {
           {error}
         </p>
       )}
+      <form
+        className="live-filter-row live-admin-filter-row"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void loadEnquiries({
+            status: statusFilter,
+            source: sourceFilter,
+            search,
+          });
+        }}
+      >
+        <Field label="Status">
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="">All statuses</option>
+            {["NEW", "IN_REVIEW", "CONTACTED", "CLOSED"].map((status) => (
+              <option key={status} value={status}>
+                {status.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Source">
+          <select
+            value={sourceFilter}
+            onChange={(event) => setSourceFilter(event.target.value)}
+          >
+            {ENQUIRY_SOURCE_FILTERS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Search">
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Reference, name, organisation, city"
+          />
+        </Field>
+        <button type="submit" className="live-primary" disabled={loading}>
+          Apply filters
+        </button>
+      </form>
       {loading && <SkeletonRows label="Loading enquiries" />}
       {!loading && !items.length && (
-        <p className="live-muted">No enquiries have been submitted yet.</p>
+        <p className="live-muted">No enquiries match these filters.</p>
       )}
       <div className="live-actions">
         <button type="button" disabled={busy} onClick={() => void loadJobs()}>
@@ -1863,14 +1959,16 @@ function AdminView() {
       {items.map((item) => (
         <article className="live-list-card" key={item.id}>
           <small>
-            {item.reference} · {item.status}
+            {item.reference} · {item.status.replaceAll("_", " ")} ·{" "}
+            {enquirySourceLabel(item.source)}
           </small>
           <h3>
             {item.name} · {item.organizationName}
           </h3>
           <span>
             {item.actorType} · {item.city} ·{" "}
-            {new Date(item.createdAt).toLocaleDateString()}
+            {new Date(item.createdAt).toLocaleDateString()} · Assigned:{" "}
+            {item.assignedToName ?? "Unassigned"}
           </span>
           <p>{item.message}</p>
           <Field label={`Enquiry status for ${item.reference}`}>
@@ -1878,7 +1976,7 @@ function AdminView() {
               value={item.status}
               disabled={busy}
               onChange={(event) =>
-                void updateStatus(item.id, event.target.value)
+                void patchEnquiry(item.id, { status: event.target.value })
               }
             >
               {["NEW", "IN_REVIEW", "CONTACTED", "CLOSED"].map((status) => (
@@ -1888,6 +1986,90 @@ function AdminView() {
               ))}
             </select>
           </Field>
+          <Field label={`Assign ${item.reference} to`}>
+            <select
+              value={item.assignedToUserId ?? ""}
+              disabled={busy}
+              onChange={(event) =>
+                void patchEnquiry(item.id, {
+                  assignedToUserId: event.target.value || null,
+                }).then((ok) => {
+                  if (ok)
+                    setItems((current) =>
+                      current.map((row) =>
+                        row.id === item.id
+                          ? {
+                              ...row,
+                              assignedToName:
+                                members.find(
+                                  (member) =>
+                                    member.id === event.target.value,
+                                )?.displayName ?? null,
+                            }
+                          : row,
+                      ),
+                    );
+                })
+              }
+            >
+              <option value="">Unassigned</option>
+              {members.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.displayName}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const note = (notes[item.id] ?? "").trim();
+              if (note.length < 2) return;
+              void patchEnquiry(item.id, { note }).then((ok) => {
+                if (ok) {
+                  setNotes((current) => ({ ...current, [item.id]: "" }));
+                  void loadHistory(item.id);
+                }
+              });
+            }}
+          >
+            <Field label={`Discussion / follow-up note for ${item.reference}`}>
+              <textarea
+                value={notes[item.id] ?? ""}
+                onChange={(event) =>
+                  setNotes((current) => ({
+                    ...current,
+                    [item.id]: event.target.value,
+                  }))
+                }
+                placeholder="What was discussed, what happens next"
+              />
+            </Field>
+            <div className="live-actions">
+              <button type="submit" disabled={busy}>
+                Add note
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void loadHistory(item.id)}
+              >
+                View history
+              </button>
+            </div>
+          </form>
+          {history[item.id] && (
+            <div>
+              <h4>Activity history</h4>
+              {history[item.id].map((entry) => (
+                <p key={entry.id}>
+                  {new Date(entry.createdAt).toLocaleString()} ·{" "}
+                  {entry.actorName ?? "System"} ·{" "}
+                  {enquiryHistoryLabel(entry)}
+                </p>
+              ))}
+            </div>
+          )}
           <a href={`mailto:${item.email}`}>{item.email}</a> ·{" "}
           <a href={`tel:${item.phone}`}>{item.phone}</a>
         </article>
