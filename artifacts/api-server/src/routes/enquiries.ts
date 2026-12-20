@@ -61,8 +61,30 @@ export const enquirySchema = z.object({
 });
 
 const enquiryStatusSchema = z.enum(["NEW", "IN_REVIEW", "CONTACTED", "CLOSED"]);
-const adminEnquiryQuerySchema = z.object({
+export const adminEnquiryQuerySchema = z.object({
   status: enquiryStatusSchema.optional(),
+  // Admin audit 20 Dec 2026: let the queue separate society/developer/PMC/
+  // professional enquiries and preliminary vs detailed feasibility sources
+  // instead of one undifferentiated list. Read-only filters over existing
+  // columns; no schema change.
+  source: z
+    .enum([
+      "WEBSITE",
+      "FEASIBILITY",
+      "FEASIBILITY_PRELIMINARY",
+      "FEASIBILITY_DETAILED",
+    ])
+    .optional(),
+  actorType: z
+    .enum([
+      "Housing Society",
+      "Developer",
+      "PMC",
+      "Architect",
+      "Legal / Other Professional",
+      "Contact",
+    ])
+    .optional(),
   assignedToUserId: z.string().uuid().optional(),
   search: z.string().trim().min(1).max(160).optional(),
   // Video-22 checklist (paginate long lists): admin queue pages beyond the
@@ -244,6 +266,9 @@ router.get(
       const database = requireDb();
       const filters = [];
       if (query.status) filters.push(eq(enquiries.status, query.status));
+      if (query.source) filters.push(eq(enquiries.source, query.source));
+      if (query.actorType)
+        filters.push(eq(enquiries.actorType, query.actorType));
       if (query.assignedToUserId)
         filters.push(eq(enquiries.assignedToUserId, query.assignedToUserId));
       if (query.search) {
@@ -272,11 +297,13 @@ router.get(
           source: enquiries.source,
           status: enquiries.status,
           assignedToUserId: enquiries.assignedToUserId,
+          assignedToName: users.displayName,
           closedAt: enquiries.closedAt,
           createdAt: enquiries.createdAt,
           updatedAt: enquiries.updatedAt,
         })
         .from(enquiries)
+        .leftJoin(users, eq(users.id, enquiries.assignedToUserId))
         .where(filters.length ? and(...filters) : undefined)
         .orderBy(desc(enquiries.createdAt))
         .limit(pagination.limit)
@@ -285,6 +312,33 @@ router.get(
         enquiries: rows,
         pagination: { ...pagination, returned: rows.length },
       });
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
+
+// Admin audit 20 Dec 2026: assignment existed in the PATCH below (assignee
+// must be an active Admin) but no endpoint listed who can be assigned, so
+// the dashboard could not offer it. Read-only list of active ADMIN users;
+// no schema change and no new write path.
+router.get(
+  "/admin/team-members",
+  requireAuth(),
+  requireRole("ADMIN"),
+  async (_request, response, next) => {
+    try {
+      const database = requireDb();
+      const members = await database
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+        })
+        .from(users)
+        .where(and(eq(users.role, "ADMIN"), eq(users.isActive, true)))
+        .orderBy(users.displayName);
+      return response.json({ members });
     } catch (error) {
       return next(error);
     }
@@ -412,15 +466,24 @@ router.get(
     try {
       const enquiryId = z.string().uuid().parse(request.params.id);
       const database = requireDb();
+      const [enquiry] = await database
+        .select({ id: enquiries.id })
+        .from(enquiries)
+        .where(eq(enquiries.id, enquiryId))
+        .limit(1);
+      if (!enquiry)
+        return response.status(404).json({ error: "Enquiry not found" });
       const history = await database
         .select({
           id: auditLogs.id,
           actorUserId: auditLogs.actorUserId,
+          actorName: users.displayName,
           action: auditLogs.action,
           metadata: auditLogs.metadata,
           createdAt: auditLogs.createdAt,
         })
         .from(auditLogs)
+        .leftJoin(users, eq(users.id, auditLogs.actorUserId))
         .where(
           and(
             eq(auditLogs.entityType, "ENQUIRY"),

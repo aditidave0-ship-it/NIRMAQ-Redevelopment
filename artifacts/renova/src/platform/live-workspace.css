@@ -403,3 +403,7 @@
 .live-skeleton-label { font-size: 12px; color: #77817e; }
 @keyframes live-skeleton-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .live-skeleton-line { animation: none; } }
+
+/* Admin audit 20 Dec 2026: enquiry filter row has status+source+search+apply. */
+.live-admin-filter-row{grid-template-columns:1fr 1fr 1.4fr auto;margin-bottom:18px}
+@media (max-width:640px){.live-admin-filter-row{grid-template-columns:1fr}}
