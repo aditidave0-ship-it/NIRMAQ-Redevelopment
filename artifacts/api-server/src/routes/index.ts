@@ -10,6 +10,9 @@ import workspaceRouter from "./workspace";
 import sandboxBillingRouter from "./sandbox-billing";
 import emailJobsRouter from "./email-jobs";
 import rateLimitMaintenanceRouter from "./rate-limit-maintenance";
+import investorPreviewRouter, {
+  investorPreviewReadOnlyGuard,
+} from "./investor-preview";
 import { standardRateLimit } from "../lib/standard-rate-limit";
 
 const router: IRouter = Router();
@@ -22,6 +25,8 @@ router.use(healthRouter);
 // Note: no renovaRouter here — Prompt H deleted the legacy demo API, so
 // there is no demo router to mount after the standard tier.
 router.use(standardRateLimit);
+router.use(investorPreviewReadOnlyGuard);
+router.use(investorPreviewRouter);
 router.use(authRouter);
 router.use(opportunitiesRouter);
 router.use(enquiriesRouter);
