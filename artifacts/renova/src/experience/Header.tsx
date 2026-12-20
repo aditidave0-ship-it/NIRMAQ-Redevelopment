@@ -1,14 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { BRAND_NAME, CONTACT_EMAIL } from "../brand";
 import { ArrowRight, Menu, X } from "lucide-react";
 import "./experience.css";
 export function ExperienceHeader() {
   const [open, setOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        // Return focus to the menu button: closing hides the nav, so
+        // without this a keyboard user's focus drops to <body> and the
+        // next Tab restarts from the skip link.
+        menuButton.current?.focus();
+      }
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
@@ -23,6 +30,7 @@ export function ExperienceHeader() {
           <img className="experience-brand-logo" src="/brand/nirmaq-logo-navy.png" alt="NIRMAQ logo" width={720} height={485} decoding="async" />
         </Link>
         <button
+          ref={menuButton}
           className="experience-menu"
           aria-expanded={open}
           aria-controls="experience-navigation"

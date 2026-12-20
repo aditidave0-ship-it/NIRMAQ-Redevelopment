@@ -29,7 +29,7 @@ export function GetStartedPage() {
     <div className="renova-experience renova-home-reference">
       <ExperienceHeader />
       <main id="main-content">
-        <section className="experience-section experience-container">
+        <section className="experience-section experience-container experience-get-started">
           <div className="experience-section-heading">
             <span className="experience-eyebrow">GET STARTED</span>
             <h1>Start with your role.</h1>

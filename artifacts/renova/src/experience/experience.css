@@ -133,7 +133,13 @@
   min-height: 44px;
   cursor: pointer;
 }
-.experience-skip {
+/* The scoped selectors outrank `.renova-experience a { color: inherit }`,
+   which otherwise paints the skip-link label navy on its navy background
+   (invisible when focused — mobile/keyboard audit, 21 Dec 2026). */
+.experience-skip,
+.renova-experience .experience-skip,
+.renova-public-experience .experience-skip,
+.experience-header .experience-skip {
   position: absolute;
   left: 10px;
   top: -100px;
@@ -149,6 +155,19 @@
 .experience-header :focus-visible {
   outline: 3px solid #456caa;
   outline-offset: 4px;
+}
+/* The consent banner renders outside .renova-experience, so it missed the
+   site focus ring above and fell back to the browser default. */
+.analytics-consent-banner :focus-visible {
+  outline: 3px solid #141d39;
+  outline-offset: 3px;
+}
+/* Get Started reuses .renova-home-reference (locked fonts), which makes the
+   header absolutely positioned over the page. The home hero reserves room
+   for it; this section must too, or the eyebrow sits under the header
+   (88px header + 44px gap). */
+.renova-home-reference .experience-get-started {
+  padding-top: 132px;
 }
 .experience-eyebrow {
   display: block;
