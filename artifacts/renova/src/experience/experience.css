@@ -1046,9 +1046,11 @@
   align-items: center;
   width: 100%;
   max-width: none;
+  /* No fixed height: on short viewports the hero must grow so the copy
+     clears the absolutely-positioned stakeholder bar (bottom 34px +
+     ~68px tall). Bottom padding reserves that space plus a clear gap. */
   min-height: min(900px, 100svh);
-  height: min(900px, 100svh);
-  padding: 130px max(5vw, calc((100vw - 1296px) / 2)) 115px;
+  padding: 130px max(5vw, calc((100vw - 1296px) / 2)) 148px;
   overflow: hidden;
   isolation: isolate;
 }
