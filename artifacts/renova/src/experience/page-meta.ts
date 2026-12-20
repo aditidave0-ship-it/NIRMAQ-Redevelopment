@@ -235,6 +235,16 @@ export function getPageMeta(
   pathname: string,
   mode: SiteMode = "LIVE",
 ): PageMeta {
+  if (pathname.startsWith("/preview/")) {
+    return {
+      title: "NIRMAQ | Coming Soon",
+      description: `${COMING_SOON_HEADLINE} ${COMING_SOON_SUPPORTING_HEADLINE}`,
+      ogImage: SITE_OG_IMAGE,
+      ogType: "website",
+      robots: "noindex, nofollow",
+    };
+  }
+
   if (isAdminWorkspacePath(pathname)) {
     return {
       title: "NIRMAQ | Workspace",

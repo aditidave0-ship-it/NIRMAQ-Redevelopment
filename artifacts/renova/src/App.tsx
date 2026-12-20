@@ -10,6 +10,12 @@ import {
   checkAdminPreviewAccess,
   type AdminPreviewAccess,
 } from "./admin-preview";
+import {
+  checkInvestorPreviewAccess,
+  exchangeInvestorPreviewToken,
+  investorPreviewTokenFromPath,
+  type InvestorPreviewAccess,
+} from "./investor-preview";
 import { BRAND_NAME, CONTACT_EMAIL } from "./brand";
 import { ExperienceFooter, ExperienceHeader } from "./experience/Header";
 import { ContactPage } from "./experience/ContactForm";
@@ -2489,8 +2495,10 @@ function setMetaTag(
 
 function Router({
   adminPreviewAccess,
+  investorPreviewAccess,
 }: {
   adminPreviewAccess: AdminPreviewAccess;
+  investorPreviewAccess: InvestorPreviewAccess;
 }) {
   const [location, navigate] = useLocation();
   const pathname = location.split("?")[0];
@@ -2498,7 +2506,14 @@ function Router({
     SITE_MODE === "COMING_SOON" &&
     adminPreviewAccess === "allowed" &&
     !isAdminWorkspacePath(pathname);
-  const effectiveSiteMode = SITE_MODE === "LIVE" || adminPreview
+  // Secret investor link: a browser the API confirmed may view the full
+  // website read-only. Never the workspace — that stays ADMIN-session only.
+  const investorPreview =
+    SITE_MODE === "COMING_SOON" &&
+    investorPreviewAccess === "allowed" &&
+    !isAdminWorkspacePath(pathname);
+  const privatePreview = adminPreview || investorPreview;
+  const effectiveSiteMode = SITE_MODE === "LIVE" || privatePreview
     ? "LIVE"
     : "COMING_SOON";
   const legacyApplication =
@@ -2537,7 +2552,7 @@ function Router({
     setMetaTag(
       "name",
       "robots",
-      adminPreview ? "noindex, nofollow" : (meta.robots ?? "index, follow"),
+      privatePreview ? "noindex, nofollow" : (meta.robots ?? "index, follow"),
     );
     const description = document.querySelector('meta[name="description"]');
     if (description) description.setAttribute("content", meta.description);
@@ -2551,13 +2566,13 @@ function Router({
     setMetaTag("name", "twitter:title", meta.title);
     setMetaTag("name", "twitter:description", meta.description);
     setMetaTag("name", "twitter:image", meta.ogImage ?? SITE_OG_IMAGE);
-  }, [pathname, effectiveSiteMode, adminPreview]);
+  }, [pathname, effectiveSiteMode, privatePreview]);
   // Owner-controlled COMING_SOON / LIVE switch (see src/site-mode.ts).
   // In COMING_SOON mode public visitors see the same temporary page and
   // only the existing authorised workspace remains reachable. A signed-in
   // ADMIN may preview the preserved full website; the check is made
   // against the server session and fails closed for everyone else.
-  if (shouldShowComingSoon(pathname) && !adminPreview) {
+  if (shouldShowComingSoon(pathname) && !privatePreview) {
     // Public visitors get Coming Soon immediately while the admin-session
     // check runs; only a confirmed ADMIN swaps to the full website.
     return <ComingSoonPage />;
@@ -2653,9 +2668,34 @@ function AdminPreviewBanner({
   );
 }
 
+function InvestorPreviewBanner({
+  investorPreviewAccess,
+}: {
+  investorPreviewAccess: InvestorPreviewAccess;
+}) {
+  const [location] = useLocation();
+  const pathname = location.split("?")[0];
+  if (
+    SITE_MODE !== "COMING_SOON" ||
+    investorPreviewAccess !== "allowed" ||
+    isAdminWorkspacePath(pathname)
+  )
+    return null;
+
+  return (
+    <div className="nirmaq-admin-preview-banner" role="status">
+      <span>Investor preview — private link, view only</span>
+    </div>
+  );
+}
+
 function App() {
   const [adminPreviewAccess, setAdminPreviewAccess] =
     useState<AdminPreviewAccess>(
+      SITE_MODE === "COMING_SOON" ? "checking" : "denied",
+    );
+  const [investorPreviewAccess, setInvestorPreviewAccess] =
+    useState<InvestorPreviewAccess>(
       SITE_MODE === "COMING_SOON" ? "checking" : "denied",
     );
 
@@ -2687,11 +2727,41 @@ function App() {
     };
   }, []);
 
+  // Secret investor link: /preview/<token> exchanges the token for an
+  // httpOnly cookie, then the token is stripped from the address bar so
+  // it is not forwarded by accident from history/screenshots. A browser
+  // that already holds the cookie is re-checked with the API. Every
+  // failure fails closed to Coming Soon.
+  useEffect(() => {
+    if (SITE_MODE !== "COMING_SOON") return;
+    let active = true;
+    const token = investorPreviewTokenFromPath(window.location.pathname);
+    const run = token
+      ? exchangeInvestorPreviewToken(token).then((allowed) => {
+          window.history.replaceState(null, "", "/");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+          return allowed;
+        })
+      : checkInvestorPreviewAccess();
+    void run.then((allowed) => {
+      if (active) setInvestorPreviewAccess(allowed ? "allowed" : "denied");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Router adminPreviewAccess={adminPreviewAccess} />
+        <Router
+          adminPreviewAccess={adminPreviewAccess}
+          investorPreviewAccess={investorPreviewAccess}
+        />
         <AdminPreviewBanner adminPreviewAccess={adminPreviewAccess} />
+        <InvestorPreviewBanner
+          investorPreviewAccess={investorPreviewAccess}
+        />
         <Toaster />
         {SITE_MODE === "LIVE" && <AnalyticsConsentBanner />}
       </TooltipProvider>

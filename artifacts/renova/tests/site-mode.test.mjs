@@ -73,7 +73,7 @@ test("site mode: App gate runs before public routes and legacy redirects", () =>
   assert.match(app, /effectiveSiteMode === "LIVE" &&/);
   assert.match(
     app,
-    /if \(shouldShowComingSoon\(pathname\) && !adminPreview\)/,
+    /if \(shouldShowComingSoon\(pathname\) && !privatePreview\)/,
   );
   assert.match(app, /Public visitors get Coming Soon immediately/);
   assert.match(app, /return <ComingSoonPage \/>;/);
@@ -132,7 +132,7 @@ test("admin preview: workspace exposes View website only to ADMIN", () => {
   const app = read("../src/App.tsx");
   const workspace = read("../src/platform/LiveWorkspace.tsx");
   assert.match(app, /Admin preview — public visitors see Coming Soon/);
-  assert.match(app, /adminPreview \? "noindex, nofollow"/);
+  assert.match(app, /privatePreview \? "noindex, nofollow"/);
   assert.match(workspace, /account\.role === "ADMIN" && \(/);
   assert.match(workspace, /<Link href="\/">View website<\/Link>/);
   assert.match(workspace, /ADMIN_PREVIEW_RECHECK_EVENT/);
