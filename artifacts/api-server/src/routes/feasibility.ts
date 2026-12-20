@@ -23,6 +23,7 @@ import {
 } from "@workspace/db";
 import { getDb, requireAuth, requireRole } from "../lib/session";
 import {
+  assessmentHasPublishableContent,
   assertFeasibilityOwnership,
   assertFeasibilityTransition,
   canSocietyEditFeasibility,
@@ -1058,6 +1059,31 @@ router.put(
             new Error("Assessment cannot be edited in this status"),
             { status: 409 },
           );
+        // Audit 20 Dec 2026 (workstream C) — documentsReviewed was any
+        // list of UUIDs, stored unchecked and later shown to the
+        // society. It may only name AVAILABLE documents uploaded for
+        // this request, so an assessment can never cite another
+        // society's document (or a document that does not exist).
+        const reviewedIds = [...new Set(input.documentsReviewed)];
+        if (reviewedIds.length) {
+          const owned = await tx
+            .select({ id: feasibilityDocuments.id })
+            .from(feasibilityDocuments)
+            .where(
+              and(
+                eq(feasibilityDocuments.requestId, record.id),
+                eq(feasibilityDocuments.status, "AVAILABLE"),
+                inArray(feasibilityDocuments.id, reviewedIds),
+              ),
+            );
+          if (owned.length !== reviewedIds.length)
+            throw Object.assign(
+              new Error(
+                "Documents reviewed must be documents uploaded for this request",
+              ),
+              { status: 400 },
+            );
+        }
 
         const [saved] = await tx
           .insert(feasibilityAssessments)
@@ -1076,7 +1102,7 @@ router.put(
               input.parkingAmenityConsiderations ?? null,
             keyConstraints: input.keyConstraints ?? null,
             professionalNotes: input.professionalNotes ?? null,
-            documentsReviewed: input.documentsReviewed,
+            documentsReviewed: reviewedIds,
             assessmentDate: input.assessmentDate
               ? new Date(input.assessmentDate)
               : null,
@@ -1098,7 +1124,7 @@ router.put(
                 input.parkingAmenityConsiderations ?? null,
               keyConstraints: input.keyConstraints ?? null,
               professionalNotes: input.professionalNotes ?? null,
-              documentsReviewed: input.documentsReviewed,
+              documentsReviewed: reviewedIds,
               assessmentDate: input.assessmentDate
                 ? new Date(input.assessmentDate)
                 : null,
@@ -1144,17 +1170,13 @@ router.post(
           .status(404)
           .json({ error: "Feasibility request not found" });
       assertFeasibilityTransition(record.status, "ASSESSMENT_READY");
-      const [assessment] = await getDb()
-        .select()
-        .from(feasibilityAssessments)
-        .where(eq(feasibilityAssessments.requestId, record.id))
-        .limit(1);
-      if (!assessment)
-        return response.status(409).json({
-          error: "Record a professional assessment before publishing",
-        });
       const now = new Date();
-      await getDb().transaction(async (tx) => {
+      // Audit 20 Dec 2026 (workstream C) — the assessment is read and
+      // checked inside the transaction, under the request row lock:
+      // it must exist AND carry substantive professional content.
+      // Every assessment field is optional, so existence alone let an
+      // empty assessment be published as "Assessment ready".
+      const assessment = await getDb().transaction(async (tx) => {
         const [record] = await tx
           .select()
           .from(feasibilityRequests)
@@ -1165,6 +1187,18 @@ router.post(
             status: 404,
           });
         assertFeasibilityTransition(record.status, "ASSESSMENT_READY");
+        const [assessment] = await tx
+          .select()
+          .from(feasibilityAssessments)
+          .where(eq(feasibilityAssessments.requestId, record.id))
+          .limit(1);
+        if (!assessment || !assessmentHasPublishableContent(assessment))
+          throw Object.assign(
+            new Error(
+              "Record a professional assessment before publishing",
+            ),
+            { status: 409 },
+          );
 
         await tx
           .update(feasibilityAssessments)
@@ -1185,6 +1219,7 @@ router.post(
           changedByUserId: request.auth!.userId,
           note: "Professional assessment published to the Society",
         });
+        return assessment;
       });
       await audit(
         request.auth!.userId,

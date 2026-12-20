@@ -693,7 +693,38 @@ router.post(
             ],
           })
           .returning();
-        if (!created)
+        // Audit 20 Dec 2026 (workstream C) — a withdrawn interest was
+        // a dead end: the unique (opportunity, organization) row kept
+        // answering 409 forever, so an organization that withdrew
+        // could never express interest again while the opportunity
+        // stayed published. Re-expressing reactivates that same row
+        // (fresh message, back to PENDING/RECEIVED for society
+        // review). The status=CANCELLED condition makes the update
+        // atomic: an interest the society has declined, or one still
+        // live, is not reactivated and still answers 409 below.
+        const [interest] = created
+          ? [created]
+          : await tx
+              .update(opportunityInterests)
+              .set({
+                submittedByUserId: request.auth!.userId,
+                message: input.message ?? null,
+                status: "PENDING",
+                reviewStatus: "RECEIVED",
+                updatedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(opportunityInterests.opportunityId, opportunity.id),
+                  eq(
+                    opportunityInterests.organizationId,
+                    request.auth!.organizationId!,
+                  ),
+                  eq(opportunityInterests.status, "CANCELLED"),
+                ),
+              )
+              .returning();
+        if (!interest)
           throw Object.assign(
             new Error("Your organization has already expressed interest"),
             { status: 409 },
@@ -702,10 +733,13 @@ router.post(
           actorUserId: request.auth!.userId,
           action: "OPPORTUNITY_INTEREST_SUBMITTED",
           entityType: "OPPORTUNITY_INTEREST",
-          entityId: created.id,
-          metadata: JSON.stringify({ opportunityId: opportunity.id }),
+          entityId: interest.id,
+          metadata: JSON.stringify({
+            opportunityId: opportunity.id,
+            reexpressedAfterWithdrawal: !created,
+          }),
         });
-        return [created];
+        return [interest];
       });
       return response.status(201).json({ interest });
     } catch (error) {

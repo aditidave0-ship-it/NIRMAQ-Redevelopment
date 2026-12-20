@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  assessmentHasPublishableContent,
   assertFeasibilityOwnership,
   assertFeasibilityTransition,
   canSocietyEditFeasibility,
@@ -72,4 +73,28 @@ test("the open-request cap is 5 per society and stale drafts close after 30 days
       status !== "CLOSED",
       `${status} should ${status === "CLOSED" ? "not " : ""}count as open`,
     );
+});
+
+// Audit 20 Dec 2026 (workstream C) — an assessment row with every
+// optional field empty must not be publishable to the society.
+test("an empty assessment is not publishable, one substantive field is", () => {
+  assert.equal(assessmentHasPublishableContent({}), false);
+  assert.equal(
+    assessmentHasPublishableContent({
+      existingProperty: null,
+      professionalNotes: "   ",
+      keyConstraints: "",
+    }),
+    false,
+  );
+  assert.equal(
+    assessmentHasPublishableContent({
+      professionalNotes: "TEST ONLY professional assessment",
+    }),
+    true,
+  );
+  assert.equal(
+    assessmentHasPublishableContent({ keyConstraints: "TEST ONLY constraint" }),
+    true,
+  );
 });
