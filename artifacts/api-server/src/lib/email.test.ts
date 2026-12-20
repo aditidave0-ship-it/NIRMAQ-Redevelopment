@@ -7,6 +7,10 @@ import {
   breachNotificationBoardEmail,
   breachNotificationUserEmail,
   enquiryAcknowledgementEmail,
+  getEmailBrand,
+  getEmailConfigStatus,
+  isEmailDeliveryConfigured,
+  isValidEmailSender,
   passwordResetEmail,
   verificationEmail,
   welcomeEmail,
@@ -131,4 +135,101 @@ test("breach templates have no sending path: no code outside email.ts calls them
   };
   for (const root of roots) walk(root.pathname);
   assert.deepEqual(hits, [], "breach templates must have no caller");
+});
+
+// Audit 2026-12-20 (email): names-only config status, sender validation,
+// RESEND_FROM_EMAIL fallback alias, full-config alignment. No real email
+// is sent anywhere in these tests; values below are test-only fixtures.
+const validEmailEnv = {
+  NODE_ENV: "production",
+  RENOVA_EMAIL_PROVIDER: "resend",
+  RESEND_API_KEY: "TEST-ONLY-no-real-provider-key",
+  RENOVA_EMAIL_FROM: "NIRMAQ <info@example.invalid>",
+  RENOVA_APP_URL: "https://example.invalid",
+  RENOVA_PRODUCT_NAME: "NIRMAQ",
+  RENOVA_ADMIN_ENQUIRY_EMAIL: "info@example.invalid",
+};
+
+test("email config status reports a fully configured core without leaking values", () => {
+  const status = getEmailConfigStatus(validEmailEnv);
+  assert.equal(status.configured, true);
+  assert.equal(status.fromSource, "RENOVA_EMAIL_FROM");
+  assert.deepEqual(status.missing, []);
+  assert.deepEqual(status.invalid, []);
+  assert.equal(status.variables.RENOVA_ADMIN_ENQUIRY_EMAIL.valid, true);
+  const serialized = JSON.stringify(status);
+  for (const value of Object.values(validEmailEnv))
+    assert.equal(serialized.includes(value), false, `leaked ${value}`);
+  assert.equal(isEmailDeliveryConfigured(validEmailEnv), true);
+});
+
+test("email config status names missing variables and provider+key alone is not configured", () => {
+  const status = getEmailConfigStatus({
+    RENOVA_EMAIL_PROVIDER: "resend",
+    RESEND_API_KEY: "TEST-ONLY-no-real-provider-key",
+  });
+  assert.equal(status.configured, false);
+  assert.deepEqual(status.missing, ["RENOVA_EMAIL_FROM", "RENOVA_APP_URL"]);
+  assert.equal(status.fromSource, null);
+  assert.equal(
+    isEmailDeliveryConfigured({
+      RENOVA_EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "TEST-ONLY-no-real-provider-key",
+    }),
+    false,
+  );
+  assert.deepEqual(getEmailConfigStatus({}).missing, [
+    "RENOVA_EMAIL_PROVIDER",
+    "RESEND_API_KEY",
+    "RENOVA_EMAIL_FROM",
+    "RENOVA_APP_URL",
+  ]);
+});
+
+test("RESEND_FROM_EMAIL is a reported fallback alias, RENOVA_EMAIL_FROM wins", () => {
+  const { RENOVA_EMAIL_FROM: _omitted, ...withoutCanonical } = validEmailEnv;
+  const alias = getEmailConfigStatus({
+    ...withoutCanonical,
+    RESEND_FROM_EMAIL: "NIRMAQ <info@example.invalid>",
+  });
+  assert.equal(alias.configured, true);
+  assert.equal(alias.fromSource, "RESEND_FROM_EMAIL");
+  assert.equal(alias.variables.RENOVA_EMAIL_FROM.present, false);
+  assert.equal(alias.variables.RESEND_FROM_EMAIL.valid, true);
+  assert.equal(
+    getEmailBrand({
+      ...withoutCanonical,
+      RESEND_FROM_EMAIL: "NIRMAQ <info@example.invalid>",
+    }).from,
+    "NIRMAQ <info@example.invalid>",
+  );
+  const both = getEmailConfigStatus({
+    ...validEmailEnv,
+    RESEND_FROM_EMAIL: "Other <other@example.invalid>",
+  });
+  assert.equal(both.fromSource, "RENOVA_EMAIL_FROM");
+});
+
+test("an invalid sender is invalid config, not a provider attempt", () => {
+  for (const sender of [
+    "not-an-address",
+    "NIRMAQ <not-an-address>",
+    "<info@example.invalid>",
+    "NIRMAQ info@example.invalid",
+    "NIRMAQ <info @example.invalid>",
+  ]) {
+    assert.equal(isValidEmailSender(sender), false, sender);
+    const status = getEmailConfigStatus({
+      ...validEmailEnv,
+      RENOVA_EMAIL_FROM: sender,
+    });
+    assert.equal(status.configured, false, sender);
+    assert.deepEqual(status.invalid, ["RENOVA_EMAIL_FROM"], sender);
+    assert.throws(
+      () => getEmailBrand({ ...validEmailEnv, RENOVA_EMAIL_FROM: sender }),
+      /not configured/,
+    );
+  }
+  assert.equal(isValidEmailSender("info@example.invalid"), true);
+  assert.equal(isValidEmailSender("NIRMAQ <info@example.invalid>"), true);
 });

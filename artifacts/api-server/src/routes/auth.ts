@@ -29,6 +29,7 @@ import {
 import {
   getEmailBrand,
   getEmailProvider,
+  isEmailDeliveryConfigured,
   passwordResetEmail,
   verificationEmail,
   welcomeEmail,
@@ -266,10 +267,10 @@ function isPublicRegistrationOpen(): boolean {
 }
 
 function ensureEmailDeliveryConfigured(): void {
-  if (
-    process.env.RENOVA_EMAIL_PROVIDER?.trim().toLowerCase() !== "resend" ||
-    !process.env.RESEND_API_KEY
-  ) {
+  // Full core config (provider, key, valid sender, valid app URL), aligned
+  // with the enquiry outbox check — provider + key alone could pass here
+  // and then throw in getEmailBrand().
+  if (!isEmailDeliveryConfigured()) {
     const error = new Error(
       "Email delivery is waiting for sender configuration",
     );
