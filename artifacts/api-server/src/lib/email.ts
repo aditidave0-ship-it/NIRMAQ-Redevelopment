@@ -32,33 +32,155 @@ function escapeHtml(value: string): string {
   );
 }
 
-export function getEmailBrand(): EmailBrand {
+export type EmailEnv = Record<string, string | undefined>;
+
+const EMAIL_ADDRESS_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+export function isValidEmailAddress(value: string | undefined): boolean {
+  return Boolean(value && EMAIL_ADDRESS_PATTERN.test(value.trim()));
+}
+
+// A sender is either a bare address or `Display Name <address>`. Anything
+// else (missing address, nested brackets, whitespace inside the address)
+// is rejected here so a malformed sender is NOT_CONFIGURED instead of
+// burning provider attempts into RETRY and then MANUAL_REVIEW.
+export function isValidEmailSender(value: string | undefined): boolean {
+  const sender = value?.trim();
+  if (!sender) return false;
+  if (isValidEmailAddress(sender)) return true;
+  const match = /^([^<>]+)<([^<>]+)>$/.exec(sender);
+  return Boolean(
+    match && match[1].trim() && isValidEmailAddress(match[2].trim()),
+  );
+}
+
+function isValidAppUrl(value: string | undefined, env: EmailEnv): boolean {
+  if (!value?.trim()) return false;
+  try {
+    const url = new URL(value.trim());
+    const localHttp =
+      env.NODE_ENV !== "production" &&
+      url.protocol === "http:" &&
+      (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+    return (
+      (url.protocol === "https:" || localHttp) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveEmailFrom(env: EmailEnv): {
+  value: string | undefined;
+  source: "RENOVA_EMAIL_FROM" | "RESEND_FROM_EMAIL" | null;
+} {
+  // RENOVA_EMAIL_FROM is the canonical name. RESEND_FROM_EMAIL is accepted
+  // as a fallback alias because that (previously unread) name was observed
+  // in the api-server Production environment; the source is reported in
+  // the config status so the misnaming stays visible for the owner to
+  // rename rather than being silently masked.
+  if (env.RENOVA_EMAIL_FROM?.trim())
+    return { value: env.RENOVA_EMAIL_FROM.trim(), source: "RENOVA_EMAIL_FROM" };
+  if (env.RESEND_FROM_EMAIL?.trim())
+    return { value: env.RESEND_FROM_EMAIL.trim(), source: "RESEND_FROM_EMAIL" };
+  return { value: undefined, source: null };
+}
+
+export type EmailConfigVariableStatus = { present: boolean; valid: boolean };
+export type EmailConfigStatus = {
+  // Core delivery readiness: provider, API key, a valid sender and a
+  // valid app URL. RENOVA_ADMIN_ENQUIRY_EMAIL and RENOVA_PRODUCT_NAME are
+  // reported below but are not core blockers (the admin address gates
+  // ADMIN enquiry jobs only; the product name has a default).
+  configured: boolean;
+  fromSource: "RENOVA_EMAIL_FROM" | "RESEND_FROM_EMAIL" | null;
+  // Names only — never values. `missing`/`invalid` list the variable
+  // names preventing core delivery; `variables` covers all six owner
+  // variables plus the RESEND_FROM_EMAIL alias.
+  missing: string[];
+  invalid: string[];
+  variables: Record<string, EmailConfigVariableStatus>;
+};
+
+export function getEmailConfigStatus(
+  env: EmailEnv = process.env,
+): EmailConfigStatus {
+  const from = resolveEmailFrom(env);
+  const providerPresent = Boolean(env.RENOVA_EMAIL_PROVIDER?.trim());
+  const providerValid =
+    env.RENOVA_EMAIL_PROVIDER?.trim().toLowerCase() === "resend";
+  const apiKeyPresent = Boolean(env.RESEND_API_KEY?.trim());
+  const fromValid = isValidEmailSender(from.value);
+  const appUrlPresent = Boolean(env.RENOVA_APP_URL?.trim());
+  const appUrlValid = isValidAppUrl(env.RENOVA_APP_URL, env);
+  const missing: string[] = [];
+  const invalid: string[] = [];
+  if (!providerPresent) missing.push("RENOVA_EMAIL_PROVIDER");
+  else if (!providerValid) invalid.push("RENOVA_EMAIL_PROVIDER");
+  if (!apiKeyPresent) missing.push("RESEND_API_KEY");
+  if (!from.source) missing.push("RENOVA_EMAIL_FROM");
+  else if (!fromValid) invalid.push(from.source);
+  if (!appUrlPresent) missing.push("RENOVA_APP_URL");
+  else if (!appUrlValid) invalid.push("RENOVA_APP_URL");
+  return {
+    configured: missing.length === 0 && invalid.length === 0,
+    fromSource: from.source,
+    missing,
+    invalid,
+    variables: {
+      RENOVA_EMAIL_PROVIDER: { present: providerPresent, valid: providerValid },
+      RESEND_API_KEY: { present: apiKeyPresent, valid: apiKeyPresent },
+      RENOVA_EMAIL_FROM: {
+        present: Boolean(env.RENOVA_EMAIL_FROM?.trim()),
+        valid:
+          from.source === "RENOVA_EMAIL_FROM" ? fromValid : false,
+      },
+      RESEND_FROM_EMAIL: {
+        present: Boolean(env.RESEND_FROM_EMAIL?.trim()),
+        valid:
+          from.source === "RESEND_FROM_EMAIL" ? fromValid : false,
+      },
+      RENOVA_APP_URL: { present: appUrlPresent, valid: appUrlValid },
+      RENOVA_PRODUCT_NAME: {
+        present: Boolean(env.RENOVA_PRODUCT_NAME?.trim()),
+        valid: Boolean(env.RENOVA_PRODUCT_NAME?.trim()),
+      },
+      RENOVA_ADMIN_ENQUIRY_EMAIL: {
+        present: Boolean(env.RENOVA_ADMIN_ENQUIRY_EMAIL?.trim()),
+        valid: isValidEmailAddress(env.RENOVA_ADMIN_ENQUIRY_EMAIL),
+      },
+    },
+  };
+}
+
+export function getEmailBrand(env: EmailEnv = process.env): EmailBrand {
   const productName =
-    process.env.RENOVA_PRODUCT_NAME?.trim() || "Redevelopment Platform";
-  const appUrl = (
-    process.env.RENOVA_APP_URL?.trim() || "http://localhost:5173"
-  ).replace(/\/$/, "");
-  const configuredFrom = process.env.RENOVA_EMAIL_FROM?.trim();
-  if (process.env.NODE_ENV === "production") {
-    let valid = false;
-    try {
-      const url = new URL(appUrl);
-      valid =
-        Boolean(process.env.RENOVA_APP_URL) &&
-        url.protocol === "https:" &&
-        !url.username &&
-        !url.password &&
-        url.pathname === "/" &&
-        !url.search &&
-        !url.hash;
-    } catch {
-      /* Invalid configuration is unavailable. */
-    }
-    if (!valid || !configuredFrom) {
-      const error = new Error("Production email branding is not configured");
-      Object.assign(error, { status: 503, code: "EMAIL_DELIVERY_UNAVAILABLE" });
-      throw error;
-    }
+    env.RENOVA_PRODUCT_NAME?.trim() || "Redevelopment Platform";
+  const appUrl = (env.RENOVA_APP_URL?.trim() || "http://localhost:5173").replace(
+    /\/$/,
+    "",
+  );
+  const configuredFrom = resolveEmailFrom(env).value;
+  const fromInvalid = Boolean(
+    configuredFrom && !isValidEmailSender(configuredFrom),
+  );
+  const appUrlInvalid = Boolean(
+    env.RENOVA_APP_URL?.trim() && !isValidAppUrl(env.RENOVA_APP_URL, env),
+  );
+  if (
+    fromInvalid ||
+    appUrlInvalid ||
+    (env.NODE_ENV === "production" &&
+      (!configuredFrom || !isValidAppUrl(env.RENOVA_APP_URL, env)))
+  ) {
+    const error = new Error("Production email branding is not configured");
+    Object.assign(error, { status: 503, code: "EMAIL_DELIVERY_UNAVAILABLE" });
+    throw error;
   }
   return {
     productName,
@@ -67,11 +189,14 @@ export function getEmailBrand(): EmailBrand {
   };
 }
 
-export function isEmailDeliveryConfigured(): boolean {
-  return (
-    process.env.RENOVA_EMAIL_PROVIDER?.trim().toLowerCase() === "resend" &&
-    Boolean(process.env.RESEND_API_KEY)
-  );
+// Aligned to the full core config (provider + key + valid sender + valid
+// app URL), not just provider + key: callers that pass this check must
+// not then throw in getEmailBrand() or burn a provider attempt on a
+// malformed sender. ACCEPTED from the provider is still not delivery.
+export function isEmailDeliveryConfigured(
+  env: EmailEnv = process.env,
+): boolean {
+  return getEmailConfigStatus(env).configured;
 }
 
 export function verificationEmail(
@@ -301,11 +426,12 @@ class ResendEmailProvider implements EmailProvider {
   }
 }
 
-export function getEmailProvider(brand = getEmailBrand()): EmailProvider {
-  const provider =
-    process.env.RENOVA_EMAIL_PROVIDER?.trim().toLowerCase() || "disabled";
-  const key = process.env.RESEND_API_KEY;
-  if (provider === "resend" && key)
+export function getEmailProvider(
+  brand = getEmailBrand(),
+  env: EmailEnv = process.env,
+): EmailProvider {
+  const key = env.RESEND_API_KEY;
+  if (key && getEmailConfigStatus(env).configured)
     return new ResendEmailProvider(key, brand.from);
   return new DisabledEmailProvider();
 }
