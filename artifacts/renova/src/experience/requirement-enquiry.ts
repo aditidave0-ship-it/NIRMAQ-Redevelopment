@@ -1,3 +1,5 @@
+import { submitWeb3FormsEnquiry } from "../lib/web3forms";
+
 export type RequirementEnquiryDetails = {
   societyName: string;
   location: string;
@@ -53,18 +55,20 @@ export async function sendRequirementEnquiry(
   details: RequirementEnquiryDetails,
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
-  const response = await fetcher("/api/enquiries", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(buildRequirementEnquiryPayload(details)),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || typeof result?.reference !== "string")
-    throw new Error(
-      typeof result?.error === "string"
-        ? result.error
-        : "Your enquiry could not be saved. Please try again later.",
-    );
-  return result.reference;
+  const payload = buildRequirementEnquiryPayload(details);
+  return submitWeb3FormsEnquiry(
+    {
+      name: payload.name,
+      organizationName: payload.organizationName,
+      email: payload.email,
+      phone: payload.phone,
+      city: payload.city,
+      actorType: payload.actorType,
+      experienceYears: payload.experienceYears,
+      subject: "Society redevelopment requirement enquiry",
+      message: payload.message,
+      source: "FEASIBILITY_REQUIREMENT",
+    },
+    fetcher,
+  );
 }

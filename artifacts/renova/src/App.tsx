@@ -32,6 +32,7 @@ import { initAnalytics } from "./lib/analytics";
 import { PrivacyPage } from "./experience/PrivacyPages";
 import { PrivacyRequestPage } from "./experience/PrivacyRequestPage";
 import { sendRequirementEnquiry } from "./experience/requirement-enquiry";
+import { submitWeb3FormsEnquiry } from "./lib/web3forms";
 import {
   lazy,
   Suspense,
@@ -2139,31 +2140,22 @@ function NetworkRegistrationPage({
     setSubmitting(true);
     setSubmitError("");
     try {
-      const response = await fetch("/api/enquiries", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: form.name,
-          organizationName: form.organisation,
-          email: form.email,
-          phone: form.phone,
-          city: form.city,
-          actorType: role === "Contact" ? form.interest : role,
-          experienceYears: role === "Contact" ? null : Number(form.experience),
-          message: form.message,
-          consent: form.consent,
-          website: form.website,
-        }),
+      if (!form.consent)
+        throw new Error("Consent is required to submit an enquiry.");
+      const reference = await submitWeb3FormsEnquiry({
+        name: form.name,
+        organizationName: form.organisation,
+        email: form.email,
+        phone: form.phone,
+        city: form.city,
+        actorType: role === "Contact" ? form.interest : role,
+        experienceYears: role === "Contact" ? null : Number(form.experience),
+        subject: `${role} registration enquiry`,
+        message: form.message,
+        source: "WEBSITE_REGISTRATION",
+        website: form.website,
       });
-      const result = await response.json().catch(() => null);
-      if (!response.ok)
-        throw new Error(
-          typeof result?.error === "string"
-            ? result.error
-            : "Unable to submit your request.",
-        );
-      setSubmitted(result.reference);
+      setSubmitted(reference);
     } catch (cause) {
       setSubmitError(
         cause instanceof Error

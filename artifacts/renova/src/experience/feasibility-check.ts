@@ -1,3 +1,5 @@
+import { submitWeb3FormsEnquiry } from "../lib/web3forms";
+
 /**
  * Housing Society Step 1 (/feasibility-check).
  *
@@ -139,7 +141,7 @@ export function validateSocietyStep1(details: SocietyStep1Details): string[] {
 }
 
 /**
- * The enquiry payload for POST /api/enquiries. The six Step-1
+ * The enquiry payload sent via Web3Forms to info@nirmaq.in. The six Step-1
  * details travel in the brief as structured plain text — no field
  * is dropped, and no figure is computed or promised.
  */
@@ -174,18 +176,20 @@ export async function sendSocietyStep1Enquiry(
   details: SocietyStep1Details,
   fetcher: typeof fetch = fetch,
 ): Promise<string> {
-  const response = await fetcher("/api/enquiries", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(buildSocietyStep1EnquiryPayload(details)),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || typeof result?.reference !== "string")
-    throw new Error(
-      typeof result?.error === "string"
-        ? result.error
-        : "Your enquiry could not be saved. Please try again later.",
-    );
-  return result.reference;
+  const payload = buildSocietyStep1EnquiryPayload(details);
+  return submitWeb3FormsEnquiry(
+    {
+      name: payload.name,
+      organizationName: payload.organizationName,
+      email: payload.email,
+      phone: payload.phone,
+      city: payload.city,
+      actorType: payload.actorType,
+      subject: "Housing society Step 1 enquiry",
+      message: payload.message,
+      source: payload.source,
+      website: payload.website,
+    },
+    fetcher,
+  );
 }
