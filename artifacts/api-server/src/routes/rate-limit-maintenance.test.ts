@@ -26,29 +26,29 @@ test("the prune cron secret guard accepts only the configured secret", () => {
       ),
       false,
     );
-    env.RENOVA_CRON_SECRET = "cron-secret-1";
+    env.RENOVA_CRON_SECRET = "cron-secret-1-0123456789abcdefghij";
     assert.equal(
       isValidCronSecret(
-        requestWith({ "x-renova-cron-secret": "cron-secret-1" }) as never,
+        requestWith({ "x-renova-cron-secret": "cron-secret-1-0123456789abcdefghij" }) as never,
       ),
       true,
     );
     assert.equal(
       isValidCronSecret(
-        requestWith({ authorization: "Bearer cron-secret-1" }) as never,
+        requestWith({ authorization: "Bearer cron-secret-1-0123456789abcdefghij" }) as never,
       ),
       true,
     );
     // A wrong secret, a wrong scheme and a near-miss are all refused.
     assert.equal(
       isValidCronSecret(
-        requestWith({ "x-renova-cron-secret": "cron-secret-2" }) as never,
+        requestWith({ "x-renova-cron-secret": "cron-secret-2-0123456789abcdefghij" }) as never,
       ),
       false,
     );
     assert.equal(
       isValidCronSecret(
-        requestWith({ authorization: "cron-secret-1" }) as never,
+        requestWith({ authorization: "cron-secret-1-0123456789abcdefghij" }) as never,
       ),
       false,
     );
@@ -56,19 +56,28 @@ test("the prune cron secret guard accepts only the configured secret", () => {
       isValidCronSecret(requestWith({}) as never),
       false,
     );
+    // A configured secret shorter than 32 chars fails closed.
+    env.RENOVA_CRON_SECRET = "short-secret";
+    assert.equal(
+      isValidCronSecret(
+        requestWith({ "x-renova-cron-secret": "short-secret" }) as never,
+      ),
+      false,
+    );
+    delete env.RENOVA_CRON_SECRET;
     // Vercel's CRON_SECRET is the fallback when no RENOVA_CRON_SECRET
     // is set (Vercel sets CRON_SECRET itself on the api-server project).
     delete env.RENOVA_CRON_SECRET;
-    env.CRON_SECRET = "vercel-cron-secret";
+    env.CRON_SECRET = "vercel-cron-secret-0123456789abcdef";
     assert.equal(
       isValidCronSecret(
-        requestWith({ "x-renova-cron-secret": "vercel-cron-secret" }) as never,
+        requestWith({ "x-renova-cron-secret": "vercel-cron-secret-0123456789abcdef" }) as never,
       ),
       true,
     );
     assert.equal(
       isValidCronSecret(
-        requestWith({ "x-renova-cron-secret": "cron-secret-1" }) as never,
+        requestWith({ "x-renova-cron-secret": "cron-secret-1-0123456789abcdefghij" }) as never,
       ),
       false,
     );

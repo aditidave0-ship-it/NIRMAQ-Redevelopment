@@ -13,6 +13,7 @@ test("sandbox payment configuration rejects live keys, production and absent con
   for (const value of [
     {},
     { ...env, VERCEL_ENV: "production" },
+    { ...env, NODE_ENV: "production" },
     { ...env, RENOVA_PAYMENTS_MODE: "live" },
     { ...env, RAZORPAY_TEST_KEY_ID: "rzp_live_TESTONLY" },
   ])

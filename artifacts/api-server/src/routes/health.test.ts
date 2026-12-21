@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requiredSchemaColumns } from "./health";
+import {
+  checkReadiness,
+  requiredSchemaColumns,
+  resetReadinessCacheForTests,
+} from "./health";
 
 test("readiness covers authentication, marketplace, feasibility, and audit storage", () => {
   const targets = new Set(
@@ -23,4 +27,14 @@ test("readiness covers authentication, marketplace, feasibility, and audit stora
   ]) {
     assert.equal(targets.has(target), true, `${target} should block readiness`);
   }
+});
+
+test("readiness result is cached for 30s (H5)", async () => {
+  resetReadinessCacheForTests();
+  const first = await checkReadiness();
+  const second = await checkReadiness(Date.now() + 1_000);
+  assert.equal(first.fresh, true);
+  assert.equal(second.fresh, false);
+  assert.equal(second.ready, first.ready);
+  resetReadinessCacheForTests();
 });

@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   UsersRound,
   Layers3,
+  Play,
   X,
 } from "lucide-react";
 import { ExperienceHeader, ExperienceFooter } from "./Header";
@@ -136,7 +137,7 @@ export function RenovaHome() {
                   setShowIntroVideo(true);
                 }}
               >
-                <span aria-hidden="true">▶</span> Discover How It Works
+                <Play size={16} aria-hidden="true" /> Discover How It Works
               </button>
             </div>
             <p className="experience-hero-note">

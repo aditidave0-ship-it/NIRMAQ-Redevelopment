@@ -25,7 +25,7 @@ const productSchema = z.object({
   currency: z.literal("INR"),
   approvalReference: z.string().trim().min(3).max(220),
   active: z.boolean().default(false),
-});
+}).strict();
 const error = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
 router.put(
@@ -97,7 +97,9 @@ router.post(
     try {
       const config = sandboxPaymentConfig(),
         input = z
-          .object({ productCode: z.string().max(80) })
+          .object({
+            productCode: z.string().regex(/^[a-z][a-z0-9-]{2,79}$/),
+          })
           .strict()
           .parse(req.body);
       const key = z
@@ -292,7 +294,10 @@ router.post("/billing/webhook", async (req, res, next) => {
       .parse(req.get("x-razorpay-event-id"));
     const digest = createHash("sha256").update(req.body).digest("hex");
     const payload = z
-      .object({ event: z.string().max(100), payload: z.unknown().optional() })
+      .object({
+        event: z.string().min(1).max(100),
+        payload: z.unknown().optional(),
+      })
       .parse(JSON.parse(req.body.toString("utf8")));
     const duplicate = await getDb().transaction(async (tx) => {
       await tx.execute(
@@ -318,9 +323,9 @@ router.post("/billing/webhook", async (req, res, next) => {
       }
       const payment = z
         .object({
-          id: z.string().regex(/^pay_[A-Za-z0-9]+$/),
-          order_id: z.string().regex(/^order_[A-Za-z0-9]+$/),
-          amount: z.number().int().positive(),
+          id: z.string().regex(/^pay_[A-Za-z0-9]{1,128}$/),
+          order_id: z.string().regex(/^order_[A-Za-z0-9]{1,128}$/),
+          amount: z.number().int().positive().max(100000000),
           currency: z.literal("INR"),
           status: z.literal("captured"),
           captured: z.literal(true),

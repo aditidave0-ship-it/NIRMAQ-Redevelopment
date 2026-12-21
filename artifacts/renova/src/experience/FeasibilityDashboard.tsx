@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { Link } from "wouter";
 import {
@@ -11,6 +11,13 @@ import {
 import { ExperienceFooter, ExperienceHeader } from "./Header";
 import { sendRequirementEnquiry } from "./requirement-enquiry";
 import {
+  draftString,
+  draftStringArray,
+  isRecord,
+  unwrapDraft,
+  wrapDraft,
+} from "../lib/draft-storage";
+import {
   DISTRICT_OPTIONS,
   EMPTY_DASHBOARD_ANSWERS,
   EMPTY_DASHBOARD_CONTACT,
@@ -22,13 +29,22 @@ import {
   dashboardReadiness,
   isMapsLink,
   membersTotal,
-  validateDashboardSend,
+  validateDashboardSendFields,
   villagesForTaluka,
 } from "./feasibility-dashboard";
 import type {
   DashboardAnswers,
   DashboardContact,
 } from "./feasibility-dashboard";
+import {
+  DOCUMENT_EXTENSIONS,
+  DOCUMENT_MIME_TYPES,
+  MAX_UPLOAD_BYTES,
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  validateFileSelection,
+  type FieldErrors,
+} from "../lib/validation";
 
 /**
  * Feasibility Dashboard (/feasibility-dashboard).
@@ -58,6 +74,25 @@ type SavedState = {
   contact: DashboardContact;
 };
 
+const ANSWER_STRING_FIELDS = [
+  "contactPerson",
+  "societyName",
+  "ctsNumber",
+  "district",
+  "taluka",
+  "village",
+  "address",
+  "googleLocation",
+  "propertyCard",
+  "plotAreaSqm",
+  "roadWidth",
+  "resMembers",
+  "resArea",
+  "comMembers",
+  "comArea",
+  "additionalInfo",
+] as const;
+
 function loadSavedState(): SavedState {
   const empty: SavedState = {
     answers: EMPTY_DASHBOARD_ANSWERS,
@@ -66,26 +101,29 @@ function loadSavedState(): SavedState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return empty;
-    const parsed = JSON.parse(raw) as Partial<SavedState>;
-    if (typeof parsed !== "object" || parsed === null) return empty;
+    // 30-day expiry (legacy unwrapped drafts still load once); an
+    // expired or malformed draft is removed, never half-trusted.
+    const parsed = unwrapDraft(raw);
+    if (!isRecord(parsed)) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return empty;
+    }
+    const storedAnswers = isRecord(parsed.answers) ? parsed.answers : {};
+    const storedContact = isRecord(parsed.contact) ? parsed.contact : {};
+    const answers: DashboardAnswers = { ...EMPTY_DASHBOARD_ANSWERS };
+    for (const field of ANSWER_STRING_FIELDS)
+      answers[field] = draftString(storedAnswers[field]);
+    answers.conveyanceFiles = draftStringArray(storedAnswers.conveyanceFiles);
+    answers.dpRemarkFiles = draftStringArray(storedAnswers.dpRemarkFiles);
     return {
-      answers: {
-        ...EMPTY_DASHBOARD_ANSWERS,
-        ...(typeof parsed.answers === "object" && parsed.answers !== null
-          ? parsed.answers
-          : {}),
-        conveyanceFiles: Array.isArray(parsed.answers?.conveyanceFiles)
-          ? parsed.answers.conveyanceFiles
-          : [],
-        dpRemarkFiles: Array.isArray(parsed.answers?.dpRemarkFiles)
-          ? parsed.answers.dpRemarkFiles
-          : [],
-      },
+      answers,
       contact: {
-        ...EMPTY_DASHBOARD_CONTACT,
-        ...(typeof parsed.contact === "object" && parsed.contact !== null
-          ? parsed.contact
-          : {}),
+        role: draftString(storedContact.role, 120),
+        phone: draftString(storedContact.phone, 40),
+        email: draftString(storedContact.email, 320),
+        // Consent is never restored from storage — it must be given
+        // afresh for each send.
+        consent: false,
       },
     };
   } catch {
@@ -98,15 +136,29 @@ export function FeasibilityDashboardPage() {
   const [answers, setAnswers] = useState<DashboardAnswers>(saved.answers);
   const [contact, setContact] = useState<DashboardContact>(saved.contact);
   const [sendErrors, setSendErrors] = useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`dashboard-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field] ? `dashboard-${field}-error` : undefined,
+  });
   const [sending, setSending] = useState(false);
   const [sentReference, setSentReference] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Honeypot — deliberately never saved in the local draft.
+  const [website, setWebsite] = useState("");
 
   useEffect(() => {
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ answers, contact }),
+        wrapDraft({ answers, contact: { ...contact, consent: false } }),
       );
     } catch {
       // Saving on this device is a convenience, not the handover — a
@@ -156,6 +208,19 @@ export function FeasibilityDashboardPage() {
   ) {
     const files = event.target.files;
     if (!files || files.length === 0) return;
+    const fileError = validateFileSelection(Array.from(files), {
+      label: "document",
+      extensions: DOCUMENT_EXTENSIONS,
+      mimeTypes: DOCUMENT_MIME_TYPES,
+      maxBytes: MAX_UPLOAD_BYTES,
+      maxCount: 20,
+    });
+    if (fileError) {
+      setFieldErrors((current) => ({ ...current, [field]: fileError }));
+      event.target.value = "";
+      return;
+    }
+    setFieldErrors((current) => ({ ...current, [field]: "" }));
     const names = Array.from(files, (file) => file.name);
     setAnswers((current) => ({
       ...current,
@@ -176,15 +241,31 @@ export function FeasibilityDashboardPage() {
 
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    const errors = validateDashboardSend(answers, contact);
-    setSendErrors(errors);
+    if (submittingRef.current) return; // prevent double submit
+    const fields = validateDashboardSendFields(answers, contact);
+    setFieldErrors(fields);
+    setSendErrors(Object.values(fields));
     setSendError(null);
-    if (errors.length > 0) return;
+    if (Object.keys(fields).length > 0) {
+      focusFirstFieldError(document, fields);
+      return;
+    }
+    submittingRef.current = true;
     setSending(true);
     try {
-      const reference = await sendRequirementEnquiry(
-        buildDashboardEnquiryDetails(answers, contact),
-      );
+      const reference = await sendRequirementEnquiry({
+        ...buildDashboardEnquiryDetails(answers, contact),
+        website,
+      });
+      // Clear-on-submit: the record now lives in NIRMAQ's email, so
+      // the on-device draft (contact details included) is removed.
+      // The in-memory copy stays for printing; the autosave effect
+      // only runs again if the visitor edits something.
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Storage unavailable — nothing to clear.
+      }
       setSentReference(reference);
     } catch (error) {
       setSendError(
@@ -193,6 +274,7 @@ export function FeasibilityDashboardPage() {
           : "Your record could not be sent. Please try again later.",
       );
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
@@ -217,6 +299,7 @@ export function FeasibilityDashboardPage() {
               onChange={(event) => handleFiles(field, event)}
             />
           </label>
+          {fieldError(field)}
         </p>
         {files.length > 0 ? (
           <ul className="experience-dashboard-filelist">
@@ -274,8 +357,10 @@ export function FeasibilityDashboardPage() {
         </p>
         <p className="experience-step-note">
           This page saves your record on this device only while you
-          prepare it. Sending the record goes through NIRMAQ&rsquo;s
-          enquiry system; the files themselves you email to info@nirmaq.in.
+          prepare it (for up to 30 days, and it is cleared from this
+          device once sent). Sending delivers it via Web3Forms, our
+          enquiry delivery processor, to NIRMAQ&rsquo;s email inbox;
+          the files themselves you email to info@nirmaq.in.
         </p>
 
         <>
@@ -324,7 +409,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("societyName", event.target.value)
                     }
-                  />
+                   name="societyName" data-field="societyName" {...invalid("societyName")} required minLength={2} maxLength={220} autoComplete="organization" />{fieldError("societyName")}
                 </label>
                 <label>
                   CTS No. / F.P. No. *
@@ -335,7 +420,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("ctsNumber", event.target.value)
                     }
-                  />
+                   name="ctsNumber" data-field="ctsNumber" {...invalid("ctsNumber")} required maxLength={120} />{fieldError("ctsNumber")}
                 </label>
                 <label>
                   District *
@@ -344,14 +429,14 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("district", event.target.value)
                     }
-                  >
+                   name="district" data-field="district" {...invalid("district")} required>
                     <option value="">Select District</option>
                     {DISTRICT_OPTIONS.map((option) => (
                       <option key={option} value={option}>
                         {option}
                       </option>
                     ))}
-                  </select>
+                  </select>{fieldError("district")}
                 </label>
                 <label>
                   Taluka
@@ -384,7 +469,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("village", event.target.value)
                     }
-                  >
+                   name="village" data-field="village" {...invalid("village")}>
                     <option value="">
                       {answers.taluka === ""
                         ? "Select Taluka first"
@@ -395,7 +480,7 @@ export function FeasibilityDashboardPage() {
                         {option}
                       </option>
                     ))}
-                  </select>
+                  </select>{fieldError("village")}
                 </label>
                 <label className="experience-dashboard-field--full">
                   Google Location
@@ -407,7 +492,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("googleLocation", event.target.value)
                     }
-                  />
+                   name="googleLocation" data-field="googleLocation" {...invalid("googleLocation")} maxLength={2048} />{fieldError("googleLocation")}
                 </label>
                 <label className="experience-dashboard-field--full">
                   Society Address
@@ -418,7 +503,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("address", event.target.value)
                     }
-                  />
+                   name="address" data-field="address" {...invalid("address")} maxLength={1000} autoComplete="street-address" />{fieldError("address")}
                 </label>
                 <label>
                   Plot Area (sq.m)
@@ -430,7 +515,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("plotAreaSqm", event.target.value)
                     }
-                  />
+                   name="plotAreaSqm" data-field="plotAreaSqm" {...invalid("plotAreaSqm")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("plotAreaSqm")}
                 </label>
                 <label>
                   Road Width
@@ -439,14 +524,14 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("roadWidth", event.target.value)
                     }
-                  >
+                   name="roadWidth" data-field="roadWidth" {...invalid("roadWidth")}>
                     <option value="">Select Road Width</option>
                     {ROAD_WIDTH_OPTIONS.map((option) => (
                       <option key={option} value={option}>
                         {option}
                       </option>
                     ))}
-                  </select>
+                  </select>{fieldError("roadWidth")}
                 </label>
               </div>
               {answers.googleLocation.trim() !== "" &&
@@ -486,7 +571,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("resMembers", event.target.value)
                     }
-                  />
+                   name="resMembers" data-field="resMembers" {...invalid("resMembers")} pattern="[0-9,]+" maxLength={12} />{fieldError("resMembers")}
                 </label>
                 <label>
                   Commercial Members
@@ -498,7 +583,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("comMembers", event.target.value)
                     }
-                  />
+                   name="comMembers" data-field="comMembers" {...invalid("comMembers")} pattern="[0-9,]+" maxLength={12} />{fieldError("comMembers")}
                 </label>
                 <label>
                   Residential Carpet Area (sq.m)
@@ -510,7 +595,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("resArea", event.target.value)
                     }
-                  />
+                   name="resArea" data-field="resArea" {...invalid("resArea")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("resArea")}
                 </label>
                 <label>
                   Commercial Carpet Area (sq.m)
@@ -522,7 +607,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("comArea", event.target.value)
                     }
-                  />
+                   name="comArea" data-field="comArea" {...invalid("comArea")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("comArea")}
                 </label>
               </div>
               <div className="experience-dashboard-totals">
@@ -566,14 +651,14 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("propertyCard", event.target.value)
                     }
-                  >
+                   name="propertyCard" data-field="propertyCard" {...invalid("propertyCard")}>
                     <option value="">Select Status</option>
                     {PROPERTY_CARD_OPTIONS.map((option) => (
                       <option key={option} value={option}>
                         {option}
                       </option>
                     ))}
-                  </select>
+                  </select>{fieldError("propertyCard")}
                 </label>
                 <div>
                   <span className="experience-dashboard-label">
@@ -602,7 +687,7 @@ export function FeasibilityDashboardPage() {
                   onChange={(event) =>
                     setText("additionalInfo", event.target.value)
                   }
-                />
+                 name="additionalInfo" data-field="additionalInfo" {...invalid("additionalInfo")} maxLength={4000} />{fieldError("additionalInfo")}
               </label>
             </section>
 
@@ -623,7 +708,7 @@ export function FeasibilityDashboardPage() {
                     onChange={(event) =>
                       setText("contactPerson", event.target.value)
                     }
-                  />
+                   name="contactPerson" data-field="contactPerson" {...invalid("contactPerson")} required minLength={2} maxLength={160} />{fieldError("contactPerson")}
                 </label>
                 <label>
                   Role in the society
@@ -637,12 +722,13 @@ export function FeasibilityDashboardPage() {
                         role: event.target.value,
                       }))
                     }
-                  />
+                   name="role" data-field="role" {...invalid("role")} maxLength={120} autoComplete="organization-title" />{fieldError("role")}
                 </label>
                 <label>
                   Phone
                   <input
-                    type="text"
+                    type="tel"
+                    autoComplete="tel"
                     inputMode="tel"
                     placeholder="e.g. 98200 12345"
                     value={contact.phone}
@@ -652,12 +738,13 @@ export function FeasibilityDashboardPage() {
                         phone: event.target.value,
                       }))
                     }
-                  />
+                   name="phone" data-field="phone" {...invalid("phone")} required minLength={10} maxLength={40} pattern={PHONE_PATTERN} />{fieldError("phone")}
                 </label>
                 <label>
                   Email
                   <input
                     type="email"
+                    autoComplete="email"
                     placeholder="e.g. secretary@society.in"
                     value={contact.email}
                     onChange={(event) =>
@@ -666,7 +753,7 @@ export function FeasibilityDashboardPage() {
                         email: event.target.value,
                       }))
                     }
-                  />
+                   name="email" data-field="email" {...invalid("email")} required maxLength={320} />{fieldError("email")}
                 </label>
               </div>
               <label className="experience-consent">
@@ -679,8 +766,8 @@ export function FeasibilityDashboardPage() {
                       consent: event.target.checked,
                     }))
                   }
-                />
-                I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry.
+                 name="consent" data-field="consent" {...invalid("consent")} required />{fieldError("consent")}
+                I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ&rsquo;s email inbox, which is the system of record for enquiries.
               </label>
               <Link href="/privacy">Read the Privacy Notice</Link>.
             </section>
@@ -703,8 +790,24 @@ export function FeasibilityDashboardPage() {
               <form
                 className="experience-tentative-card no-print"
                 onSubmit={handleSend}
+                noValidate
               >
                 <h2>Send this record to NIRMAQ</h2>
+                {/* Honeypot: hidden from people, filled only by bots. */}
+                <div aria-hidden="true" style={{ display: "none" }}>
+                  <label>
+                    Website
+                    <input
+                      type="text"
+                      name="website"
+                  maxLength={500}
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={website}
+                      onChange={(event) => setWebsite(event.target.value)}
+                    />
+                  </label>
+                </div>
                 <p>
                   Sending the record does not send the files — attach the
                   files you chose to an email to info@nirmaq.in. The record

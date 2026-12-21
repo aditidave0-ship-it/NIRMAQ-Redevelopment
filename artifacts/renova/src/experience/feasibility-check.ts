@@ -1,4 +1,10 @@
-import { submitWeb3FormsEnquiry } from "../lib/web3forms";
+import { submitWeb3FormsEnquiry } from "../lib/web3forms.ts";
+import {
+  parseNumericInput,
+  validateEnquiryFields,
+  validateNumericField,
+  type FieldErrors,
+} from "../lib/validation.ts";
 
 /**
  * Housing Society Step 1 (/feasibility-check).
@@ -7,7 +13,8 @@ import { submitWeb3FormsEnquiry } from "../lib/web3forms";
  * no Step 3, no on-page outlook. The society gives six building
  * details, then contact details and consent, and submits directly
  * as an enquiry through the existing pipeline
- * (frontend -> API -> PostgreSQL -> Admin). The NIRMAQ team does
+ * (delivered via Web3Forms to info@nirmaq.in, the system of record
+ * for enquiries). The NIRMAQ team does
  * the detailed feasibility study privately; this page promises no
  * area, entitlement, figure or return.
  *
@@ -59,8 +66,7 @@ export const EMPTY_SOCIETY_STEP1: SocietyStep1Details = {
 };
 
 function parseNumber(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, "").trim());
-  return Number.isFinite(num) ? num : null;
+  return parseNumericInput(value);
 }
 
 function parseCount(value: string): number | null {
@@ -68,76 +74,81 @@ function parseCount(value: string): number | null {
   return num !== null && Number.isInteger(num) && num >= 0 ? num : null;
 }
 
-/** Validation errors in plain language. Empty means it can be sent. */
-export function validateSocietyStep1(details: SocietyStep1Details): string[] {
-  const errors: string[] = [];
-
-  const plot = parseNumber(details.plotAreaSqm);
-  if (plot === null || plot <= 0)
-    errors.push("Please enter the plot area in square metres.");
-
+/**
+ * Per-field validation errors (inline display + focus-first-error).
+ * Empty object means it can be sent. Contact fields use the shared
+ * enquiry validation (name/organisation caps, email format, Indian/
+ * international phone, consent) so this form is held to exactly the
+ * same rules as Contact/registration before Web3Forms.
+ */
+export function validateSocietyStep1Fields(
+  details: SocietyStep1Details,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const check = (field: string, error: string | null) => {
+    if (error) errors[field] = error;
+  };
+  check("plotAreaSqm", validateNumericField(details.plotAreaSqm, {
+    label: "the plot area in square metres", min: 0.01, max: 10_000_000, required: true,
+  }));
+  check("totalMembers", validateNumericField(details.totalMembers, {
+    label: "the number of existing members", min: 1, max: 100_000, integer: true, required: true,
+  }));
+  check("residentialMembers", validateNumericField(details.residentialMembers, {
+    label: "the number of residential members (0 if none)", min: 0, max: 100_000, integer: true, required: true,
+  }));
+  check("commercialMembers", validateNumericField(details.commercialMembers, {
+    label: "the number of commercial members (0 if none)", min: 0, max: 100_000, integer: true, required: true,
+  }));
   const totalMembers = parseCount(details.totalMembers);
   const residentialMembers = parseCount(details.residentialMembers);
   const commercialMembers = parseCount(details.commercialMembers);
-  if (totalMembers === null || totalMembers <= 0)
-    errors.push("Please enter the number of existing members.");
-  if (residentialMembers === null)
-    errors.push("Please enter the number of residential members (0 if none).");
-  if (commercialMembers === null)
-    errors.push("Please enter the number of commercial members (0 if none).");
   if (
-    totalMembers !== null &&
-    residentialMembers !== null &&
-    commercialMembers !== null &&
+    totalMembers !== null && residentialMembers !== null && commercialMembers !== null &&
     residentialMembers + commercialMembers !== totalMembers
   )
-    errors.push(
-      `Residential (${residentialMembers}) + commercial (${commercialMembers}) members should add up to the total (${totalMembers}). Please check the member numbers.`,
-    );
-
+    errors.totalMembers =
+      `Residential (${residentialMembers}) + commercial (${commercialMembers}) members should add up to the total (${totalMembers}). Please check the member numbers.`;
+  check("totalAreaSqm", validateNumericField(details.totalAreaSqm, {
+    label: "the total area consumed by existing members, in square metres", min: 0.01, max: 10_000_000, required: true,
+  }));
+  check("residentialAreaSqm", validateNumericField(details.residentialAreaSqm, {
+    label: "the residential area consumed, in square metres (0 if none)", min: 0, max: 10_000_000, required: true,
+  }));
+  check("commercialAreaSqm", validateNumericField(details.commercialAreaSqm, {
+    label: "the commercial area consumed, in square metres (0 if none)", min: 0, max: 10_000_000, required: true,
+  }));
   const totalArea = parseNumber(details.totalAreaSqm);
   const residentialArea = parseNumber(details.residentialAreaSqm);
   const commercialArea = parseNumber(details.commercialAreaSqm);
-  if (totalArea === null || totalArea <= 0)
-    errors.push(
-      "Please enter the total area consumed by existing members, in square metres.",
-    );
-  if (residentialArea === null || residentialArea < 0)
-    errors.push(
-      "Please enter the residential area consumed, in square metres (0 if none).",
-    );
-  if (commercialArea === null || commercialArea < 0)
-    errors.push(
-      "Please enter the commercial area consumed, in square metres (0 if none).",
-    );
   if (
-    totalArea !== null &&
-    residentialArea !== null &&
-    commercialArea !== null &&
+    totalArea !== null && residentialArea !== null && commercialArea !== null &&
     Math.abs(residentialArea + commercialArea - totalArea) > 0.01
   )
-    errors.push(
-      `Residential (${residentialArea} sq.m) + commercial (${commercialArea} sq.m) area should add up to the total area consumed (${totalArea} sq.m). Please check the area figures.`,
-    );
-
-  const age = parseNumber(details.buildingAgeYears);
-  if (age === null || age < 0 || age > 150)
-    errors.push("Please enter the age of the building, in years.");
-
-  if (details.societyName.trim().length < 2)
-    errors.push("Please enter the name of your housing society.");
-  if (details.contactName.trim().length < 2)
-    errors.push("Please enter your name, so the team knows who to speak to.");
-  if (details.phone.replace(/\D/g, "").length < 10)
-    errors.push("Please enter a contact phone number.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email.trim()))
-    errors.push("Please enter a valid contact email address.");
-  if (!details.consent)
-    errors.push(
-      "Please tick the consent box so NIRMAQ may contact your society about this enquiry.",
-    );
-
+    errors.totalAreaSqm =
+      `Residential (${residentialArea} sq.m) + commercial (${commercialArea} sq.m) area should add up to the total area consumed (${totalArea} sq.m). Please check the area figures.`;
+  check("buildingAgeYears", validateNumericField(details.buildingAgeYears, {
+    label: "the age of the building, in years", min: 0, max: 150, integer: true, required: true,
+  }));
+  const contact = validateEnquiryFields({
+    name: details.contactName,
+    organizationName: details.societyName,
+    email: details.email,
+    phone: details.phone,
+    consent: details.consent,
+  });
+  if (contact.name) errors.contactName = contact.name.replace("your name", "your name, so the team knows who to speak to");
+  if (contact.organizationName)
+    errors.societyName = contact.organizationName.replace("your organization", "the name of your housing society");
+  if (contact.email) errors.email = contact.email;
+  if (contact.phone) errors.phone = contact.phone;
+  if (contact.consent) errors.consent = contact.consent;
   return errors;
+}
+
+/** Validation errors in plain language. Empty means it can be sent. */
+export function validateSocietyStep1(details: SocietyStep1Details): string[] {
+  return Object.values(validateSocietyStep1Fields(details));
 }
 
 /**

@@ -79,7 +79,7 @@ test("cron auth rejects unconfigured and wrong secrets identically and processes
   // Nothing configured: even a presented secret is refused.
   for (const env of [
     {},
-    { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret" },
+    { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret-0123456789abcdef" },
   ] as Array<Record<string, string>>) {
     const { res, result } = mockResponse();
     await handleEnquiryEmailJobsCron(
@@ -102,11 +102,11 @@ test("cron auth rejects unconfigured and wrong secrets identically and processes
 });
 
 test("cron auth accepts the configured secret, runs one batch and audit-logs the summary", async () => {
-  const env = { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret" };
+  const env = { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret-0123456789abcdef" };
   let audited: unknown;
   const { res, result } = mockResponse();
   await handleEnquiryEmailJobsCron(
-    requestWith({ authorization: "Bearer TEST-ONLY-cron-secret" }),
+    requestWith({ authorization: "Bearer TEST-ONLY-cron-secret-0123456789abcdef" }),
     res,
     (error) => {
       throw error;
@@ -194,11 +194,11 @@ test("email-job alert fires only when a run needs human attention", async () => 
 });
 
 test("cron run passes its summary to the alert hook", async () => {
-  const env = { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret" };
+  const env = { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret-0123456789abcdef" };
   let alerted: unknown;
   const { res, result } = mockResponse();
   await handleEnquiryEmailJobsCron(
-    requestWith({ authorization: "Bearer TEST-ONLY-cron-secret" }),
+    requestWith({ authorization: "Bearer TEST-ONLY-cron-secret-0123456789abcdef" }),
     res,
     (error) => {
       throw error;

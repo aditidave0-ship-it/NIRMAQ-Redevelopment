@@ -74,7 +74,7 @@ test("Step 1 enquiry payload carries her six fields in sq.m, no figures promised
   assert.doesNotMatch(payload.message, /guarantee/i);
 });
 
-test("Step 1 send posts to the enquiry API and returns the reference; failure is honest", async () => {
+test("Step 1 send delivers via Web3Forms and returns the reference; failure is honest", async () => {
   let seenUrl = null;
   let seenBody = null;
   const reference = await sendSocietyStep1Enquiry(FILLED, async (url, init) => {
@@ -82,17 +82,18 @@ test("Step 1 send posts to the enquiry API and returns the reference; failure is
     seenBody = JSON.parse(init.body);
     return {
       ok: true,
-      json: async () => ({ reference: "REQ-2026-TEST123456" }),
+      json: async () => ({ success: true }),
     };
   });
-  assert.equal(reference, "REQ-2026-TEST123456");
-  assert.equal(seenUrl, "/api/enquiries");
-  assert.equal(seenBody.organizationName, "Shanti Sagar CHS");
+  assert.match(reference, /^REQ-\d{4}-[A-Z0-9]{6}$/);
+  assert.equal(seenUrl, "https://api.web3forms.com/submit");
+  assert.equal(seenBody.organization, "Shanti Sagar CHS");
+  assert.equal(seenBody.botcheck, false);
 
   await assert.rejects(
     sendSocietyStep1Enquiry(FILLED, async () => ({
       ok: false,
-      json: async () => ({ error: "Too many requests." }),
+      json: async () => ({ success: false, message: "Too many requests." }),
     })),
     /Too many requests/,
   );

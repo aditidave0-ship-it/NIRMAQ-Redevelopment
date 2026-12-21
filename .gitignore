@@ -9,6 +9,8 @@
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
 credentials*.json
 service-account*.json
 
@@ -59,3 +61,9 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Vercel local project link / env pull output
+.vercel/
+
+# logs
+*.log

@@ -6,6 +6,10 @@ import {
   WorkspaceApiError,
   errorMessage,
 } from "./workspace-api";
+import {
+  validateNumericField,
+  validateTextField,
+} from "../lib/validation";
 type Opportunity = {
   id: string;
   title: string;
@@ -76,14 +80,14 @@ export function OpportunityEditor({
     setError("");
     setNotice("");
     try {
-      if (
-        draft.title.trim().length < 3 ||
-        draft.location.trim().length < 2 ||
-        draft.description.trim().length < 20
-      )
-        throw new Error(
-          "Add a title, location and a description of at least 20 characters.",
-        );
+      const draftError =
+        validateTextField(draft.title, { label: "opportunity title", min: 3, max: 220, required: true }) ??
+        validateTextField(draft.location, { label: "location", min: 2, max: 180, required: true }) ??
+        validateTextField(draft.description, { label: "description", min: 20, max: 5000, required: true, multiline: true }) ??
+        validateNumericField(draft.memberCount, { label: "the member count", min: 1, max: 100_000, integer: true }) ??
+        validateNumericField(draft.buildingAge, { label: "the building age", min: 0, max: 200, integer: true }) ??
+        validateTextField(draft.siteArea, { label: "site area", max: 80 });
+      if (draftError) throw new Error(draftError);
       await api(
         selected
           ? `/societies/me/opportunities/${selected.id}`
@@ -133,6 +137,17 @@ export function OpportunityEditor({
   }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const draftError =
+      validateTextField(draft.title, { label: "opportunity title", min: 3, max: 220, required: true }) ??
+      validateTextField(draft.location, { label: "location", min: 2, max: 180, required: true }) ??
+      validateTextField(draft.description, { label: "description", min: 20, max: 5000, required: true, multiline: true }) ??
+      validateNumericField(draft.memberCount, { label: "the member count", min: 1, max: 100_000, integer: true }) ??
+      validateNumericField(draft.buildingAge, { label: "the building age", min: 0, max: 200, integer: true }) ??
+      validateTextField(draft.siteArea, { label: "site area", max: 80 });
+    if (draftError) {
+      setError(draftError);
+      return;
+    }
     setError("");
     setStep(1);
   }
@@ -169,7 +184,7 @@ export function OpportunityEditor({
         </div>
       )}
       {step === 0 ? (
-        <form className="live-form" onSubmit={review}>
+        <form className="live-form" onSubmit={review} noValidate>
           {[
             {
               key: "title",
@@ -190,6 +205,8 @@ export function OpportunityEditor({
               <span>{item.label}</span>
               <input
                 required
+                name={item.key}
+                autoComplete={item.key === "location" ? "address-level2" : undefined}
                 minLength={item.min}
                 maxLength={item.max}
                 placeholder={item.placeholder}
@@ -204,6 +221,7 @@ export function OpportunityEditor({
             <span>Description / Society requirement</span>
             <textarea
               required
+              name="description"
               minLength={20}
               maxLength={5000}
               rows={5}
@@ -219,6 +237,9 @@ export function OpportunityEditor({
               <span>Members (optional)</span>
               <input
                 type="number"
+                name="memberCount"
+                inputMode="numeric"
+                step={1}
                 min={1}
                 max={100000}
                 value={draft.memberCount}
@@ -231,6 +252,9 @@ export function OpportunityEditor({
               <span>Building age in years (optional)</span>
               <input
                 type="number"
+                name="buildingAge"
+                inputMode="numeric"
+                step={1}
                 min={0}
                 max={200}
                 value={draft.buildingAge}
@@ -243,6 +267,7 @@ export function OpportunityEditor({
           <label className="live-field">
             <span>Site area, including unit (optional)</span>
             <input
+              name="siteArea"
               maxLength={80}
               value={draft.siteArea}
               onChange={(e) => setDraft({ ...draft, siteArea: e.target.value })}

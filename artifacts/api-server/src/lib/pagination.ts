@@ -11,10 +11,33 @@ import { z } from "@workspace/api-zod";
 export const LIST_PAGE_LIMIT_MAX = 100;
 export const LIST_PAGE_LIMIT_DEFAULT = 100;
 
-export const listPaginationQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(LIST_PAGE_LIMIT_MAX).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
+// Offset is capped too: an unbounded offset is a cheap way to make the
+// database scan-and-discard an arbitrary number of rows. One million is
+// far beyond any queue this product will page through; beyond it the
+// caller is not paging, it is probing. Values must be plain digit
+// strings (or integers, when an admin query schema already parsed them)
+// — z.coerce would happily turn "" into 0, "1e2" into 100 and true
+// into 1, none of which a real client sends.
+export const LIST_OFFSET_MAX = 1_000_000;
+
+const pageValue = (max: number) =>
+  z
+    .union([z.string().regex(/^\d{1,7}$/), z.number().int().min(0).max(max)])
+    .transform((value) => Number(value))
+    .pipe(z.number().int().min(0).max(max));
+
+// Reused by the admin queue query schemas, which carry their own
+// filter fields alongside limit/offset.
+export const paginationLimit = (max: number) =>
+  pageValue(max).pipe(z.number().int().min(1).max(max)).optional();
+export const paginationOffset = pageValue(LIST_OFFSET_MAX).optional();
+
+export const listPaginationQuery = z
+  .object({
+    limit: paginationLimit(LIST_PAGE_LIMIT_MAX),
+    offset: paginationOffset,
+  })
+  .strict();
 
 export type ListPagination = { limit: number; offset: number };
 
@@ -32,10 +55,12 @@ export function parseListPagination(query: unknown): ListPagination {
 export const ADMIN_PAGE_LIMIT_MAX = 250;
 export const ADMIN_PAGE_LIMIT_DEFAULT = 250;
 
-export const adminListPaginationQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(ADMIN_PAGE_LIMIT_MAX).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
+export const adminListPaginationQuery = z
+  .object({
+    limit: paginationLimit(ADMIN_PAGE_LIMIT_MAX),
+    offset: paginationOffset,
+  })
+  .strict();
 
 export function parseAdminListPagination(query: unknown): ListPagination {
   const parsed = adminListPaginationQuery.parse(query ?? {});

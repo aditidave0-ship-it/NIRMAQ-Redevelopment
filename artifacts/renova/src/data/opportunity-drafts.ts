@@ -1,4 +1,6 @@
 /** Preparation records only. Publication must later go through an authenticated API. */
+/** Drafts expire 30 days after their last save (shared-device hygiene). */
+export const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const DRAFT_KEY = 'renova.opportunity-drafts.v1';
 export const stages = ['Exploring redevelopment', 'Committee discussions', 'PMC appointed', 'Preparing tender'] as const;
 export const services = ['Developer', 'PMC', 'Architect', 'Structural consultant', 'Legal advisor', 'Valuation expert'] as const;
@@ -27,6 +29,11 @@ export function validateBrief(brief: OpportunityBrief): BriefErrors {
   }
   if (!stages.some((stage) => stage === brief.stage)) errors.stage = 'Choose your current stage.';
   if (!brief.services.length || brief.services.some((service) => !services.some((option) => option === service))) errors.services = 'Choose at least one professional you need.';
+  const conveyanceOptions = ['', 'Registered conveyance available', 'Deemed conveyance in progress', 'Conveyance not available', 'Professional review needed'];
+  if (!conveyanceOptions.includes(brief.conveyance)) errors.conveyance = 'Choose a conveyance status from the list.';
+  for (const key of Object.keys(fieldLabels) as Array<keyof typeof fieldLabels>)
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(brief[key]) || (key !== 'requirements' && /[\r\n]/.test(brief[key])))
+      errors[key] = 'Remove unsupported characters from this field.';
   if (brief.requirements.trim().length < 20 || brief.requirements.length > 3000) errors.requirements = 'Describe your requirements in 20–3,000 characters.';
   return errors;
 }
@@ -36,17 +43,23 @@ function isBrief(value: unknown): value is OpportunityBrief {
   return Object.keys(fieldLabels).every((key) => typeof brief[key] === 'string' && (brief[key] as string).length <= 3000)
     && Array.isArray(brief.services) && brief.services.length <= services.length && brief.services.every((item) => typeof item === 'string' && services.some((service) => service === item));
 }
-export function readDrafts(storage: Pick<Storage, 'getItem'>): OpportunityDraft[] {
+export function readDrafts(storage: Pick<Storage, 'getItem'>, now: number = Date.now()): OpportunityDraft[] {
   const raw = storage.getItem(DRAFT_KEY);
   if (!raw) return [];
   const parsed: unknown = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || !('version' in parsed) || parsed.version !== 1 || !('drafts' in parsed) || !Array.isArray(parsed.drafts)) throw new Error('Unsupported saved draft format.');
   if (!parsed.drafts.every((item) => item && typeof item.id === 'string' && /^[\w-]+$/.test(item.id) && typeof item.updatedAt === 'string' && Number.isFinite(Date.parse(item.updatedAt)) && isBrief(item.brief))) throw new Error('Saved drafts could not be read.');
-  return parsed.drafts as OpportunityDraft[];
+  // Expired drafts (and implausibly future-dated ones) are dropped
+  // from the result; the next save/delete rewrites storage without
+  // them. Malformed storage above still throws and is never wiped.
+  return (parsed.drafts as OpportunityDraft[]).filter((draft) => {
+    const age = now - Date.parse(draft.updatedAt);
+    return age >= -5 * 60 * 1000 && age <= DRAFT_TTL_MS;
+  });
 }
 export function saveDraft(storage: Pick<Storage, 'getItem' | 'setItem'>, draft: OpportunityDraft): void {
   const drafts = readDrafts(storage);
-  storage.setItem(DRAFT_KEY, JSON.stringify({ version: 1, drafts: [draft, ...drafts.filter((item) => item.id !== draft.id)] }));
+  storage.setItem(DRAFT_KEY, JSON.stringify({ version: 1, drafts: [draft, ...drafts.filter((item) => item.id !== draft.id)].slice(0, 20) }));
 }
 export function removeDraft(storage: Pick<Storage, 'getItem' | 'setItem'>, id: string): void {
   storage.setItem(DRAFT_KEY, JSON.stringify({ version: 1, drafts: readDrafts(storage).filter((item) => item.id !== id) }));

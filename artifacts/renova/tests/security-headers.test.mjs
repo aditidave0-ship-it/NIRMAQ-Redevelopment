@@ -50,7 +50,11 @@ test("vercel.json sets the security headers, with a CSP hash that matches index.
   );
   assert.match(csp, /img-src 'self' data:/);
   assert.match(csp, /media-src 'self'/);
-  assert.match(csp, /connect-src 'self'/);
+  assert.match(csp, /connect-src 'self' https:\/\/api\.web3forms\.com/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /worker-src 'self'/);
+  assert.match(csp, /manifest-src 'self'/);
+  assert.match(csp, /upgrade-insecure-requests/);
   assert.doesNotMatch(csp, /unsafe-inline/);
   assert.doesNotMatch(csp, /unsafe-eval/);
 

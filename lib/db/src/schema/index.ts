@@ -211,7 +211,7 @@ export const societies = pgTable("societies", {
   propertyType: varchar("property_type", { length: 120 }),
   landArea: varchar("land_area", { length: 120 }),
   description: text("description"),
-  marketplaceVisible: boolean("marketplace_visible").default(true).notNull(),
+  marketplaceVisible: boolean("marketplace_visible").default(false).notNull(),
   ...timestamps,
 });
 
@@ -238,7 +238,7 @@ export const developerProfiles = pgTable("developer_profiles", {
     .$type<ProfileCredential[]>()
     .default([])
     .notNull(),
-  marketplaceVisible: boolean("marketplace_visible").default(true).notNull(),
+  marketplaceVisible: boolean("marketplace_visible").default(false).notNull(),
   ...timestamps,
 });
 
@@ -269,7 +269,7 @@ export const pmcProfiles = pgTable("pmc_profiles", {
     .$type<ProfileCredential[]>()
     .default([])
     .notNull(),
-  marketplaceVisible: boolean("marketplace_visible").default(true).notNull(),
+  marketplaceVisible: boolean("marketplace_visible").default(false).notNull(),
   ...timestamps,
 });
 

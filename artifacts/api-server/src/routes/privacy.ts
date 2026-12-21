@@ -5,6 +5,7 @@ import {
   count,
   desc,
   eq,
+  gt,
   ilike,
   isNull,
   lt,
@@ -23,8 +24,19 @@ import {
   privacyRetentionPolicies,
   requireDb,
 } from "@workspace/db";
-import { readSession, requireAuth, requireRole } from "../lib/session";
-import { parseAdminListPagination } from "../lib/pagination";
+import {
+  readSession,
+  requireAuth,
+  requireRole,
+  sessionCookieSecure,
+} from "../lib/session";
+import {
+  parseAdminListPagination,
+  paginationLimit,
+  paginationOffset,
+  ADMIN_PAGE_LIMIT_MAX,
+} from "../lib/pagination";
+import { parseEmptyBody } from "../lib/validation";
 import {
   assertConsentPurpose,
   analyticsConsentEvent,
@@ -32,7 +44,11 @@ import {
   type ConsentPurpose,
 } from "../lib/consent-policy";
 import {
-  latestAnonymousAnalyticsConsent,
+  ANALYTICS_VISITOR_COOKIE,
+  analyticsBindingAvailable,
+  analyticsVisitorCookieValid,
+  issueAnalyticsVisitorCookie,
+  latestAnonymousAnalyticsConsentRecord,
   recordAnonymousAnalyticsConsent,
 } from "../lib/analytics-consent";
 import {
@@ -70,47 +86,69 @@ import {
   privacyRequestVerificationEmail,
 } from "../lib/email";
 import { logger } from "../lib/logger";
-import { writeAuditLog } from "../lib/audit";
+import { writeAuditLog, writeAuditLogBestEffort } from "../lib/audit";
 
 const router: IRouter = Router();
+
+// Security audit 2026-12-21 (H6): cap unauthenticated verification-link
+// reissues per request per rolling day (duplicate-submission refresh
+// and status/reissue combined, counted from the event log).
+const PRIVACY_REISSUE_MAX_PER_DAY = 3;
+const PRIVACY_REISSUE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Schemas
 // ---------------------------------------------------------------------------
-const privacyRequestSubmitSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .email()
-    .max(320)
-    .transform((value) => value.toLowerCase()),
-  type: z.enum(PRIVACY_REQUEST_TYPES),
-  details: z.string().trim().min(2).max(2000).optional(),
-});
-const privacyVerifySchema = z.object({
-  token: z.string().min(32).max(256),
-});
-const consentWithdrawSchema = z.object({
-  subjectType: z.enum(["ENQUIRY", "ACCOUNT"]),
-  subjectId: z.string().uuid(),
-  purpose: z.string().trim().min(1).max(80).optional(),
-  reason: z.string().trim().min(2).max(500).optional(),
-});
-const adminConsentEventsQuerySchema = z.object({
-  action: z.enum(["GIVEN", "WITHDRAWN"]).optional(),
-  subjectType: z.enum(["ENQUIRY", "ACCOUNT"]).optional(),
-  search: z.string().trim().min(1).max(160).optional(),
-  limit: z.coerce.number().int().min(1).max(250).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
-const adminPrivacyRequestQuerySchema = z.object({
-  status: z.enum(PRIVACY_REQUEST_STATUSES).optional(),
-  type: z.enum(PRIVACY_REQUEST_TYPES).optional(),
-  search: z.string().trim().min(1).max(160).optional(),
-  // Video-22 checklist (paginate long lists): see routes/enquiries.ts.
-  limit: z.coerce.number().int().min(1).max(250).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
+// References are minted as PRV-<year>-<10 uppercase hex/alnum chars>
+// (lib/privacy-tokens.ts); anything else is malformed, not a lookup.
+const privacyReferenceSchema = z
+  .string()
+  .regex(/^PRV-\d{4}-[0-9A-Z]{10}$/, "Invalid privacy request reference");
+
+const privacyRequestSubmitSchema = z
+  .object({
+    email: z
+      .string()
+      .trim()
+      .email()
+      .max(320)
+      .transform((value) => value.toLowerCase()),
+    type: z.enum(PRIVACY_REQUEST_TYPES),
+    details: z.string().trim().min(2).max(2000).optional(),
+  })
+  .strict();
+const privacyVerifySchema = z
+  .object({
+    token: z.string().min(32).max(256),
+  })
+  .strict();
+const consentWithdrawSchema = z
+  .object({
+    subjectType: z.enum(["ENQUIRY", "ACCOUNT"]),
+    subjectId: z.string().uuid(),
+    purpose: z.string().trim().min(1).max(80).optional(),
+    reason: z.string().trim().min(2).max(500).optional(),
+  })
+  .strict();
+const adminConsentEventsQuerySchema = z
+  .object({
+    action: z.enum(["GIVEN", "WITHDRAWN"]).optional(),
+    subjectType: z.enum(["ENQUIRY", "ACCOUNT"]).optional(),
+    search: z.string().trim().min(1).max(160).optional(),
+    limit: paginationLimit(ADMIN_PAGE_LIMIT_MAX),
+    offset: paginationOffset,
+  })
+  .strict();
+const adminPrivacyRequestQuerySchema = z
+  .object({
+    status: z.enum(PRIVACY_REQUEST_STATUSES).optional(),
+    type: z.enum(PRIVACY_REQUEST_TYPES).optional(),
+    search: z.string().trim().min(1).max(160).optional(),
+    // Video-22 checklist (paginate long lists): see routes/enquiries.ts.
+    limit: paginationLimit(ADMIN_PAGE_LIMIT_MAX),
+    offset: paginationOffset,
+  })
+  .strict();
 const adminPrivacyRequestUpdateSchema = z
   .object({
     status: z.enum(ADMIN_SETTABLE_STATUSES).optional(),
@@ -118,6 +156,7 @@ const adminPrivacyRequestUpdateSchema = z
     holdReason: z.string().trim().min(2).max(500).optional(),
     holdReleased: z.boolean().optional(),
   })
+  .strict()
   .refine(
     (value) =>
       value.status !== undefined ||
@@ -130,23 +169,29 @@ const adminPrivacyRequestUpdateSchema = z
     (value) => !(value.holdReason !== undefined && value.holdReleased),
     "Set a hold reason or release the hold, not both",
   );
-const adminPrivacyNoteSchema = z.object({
-  note: z.string().trim().min(2).max(2000),
-});
+const adminPrivacyNoteSchema = z
+  .object({
+    note: z.string().trim().min(2).max(2000),
+  })
+  .strict();
 // Prompt J Run 2, B7 — dual control (see the /verify route below). A
 // verification needs TWO admins: the first requests it (confirm omitted
 // or false), a DIFFERENT admin confirms it (confirm: true). A single
 // free-text note no longer verifies anything on its own.
-const adminPrivacyVerifySchema = z.object({
-  note: z.string().trim().min(2).max(2000),
-  confirm: z.boolean().optional(),
-});
-const retentionPolicyCreateSchema = z.object({
-  dataCategory: z.enum(RETENTION_CATEGORIES),
-  retentionDays: z.number().int().min(0).max(36500).nullable(),
-  description: z.string().trim().min(2).max(2000).optional(),
-  legalBasis: z.string().trim().min(2).max(2000).optional(),
-});
+const adminPrivacyVerifySchema = z
+  .object({
+    note: z.string().trim().min(2).max(2000),
+    confirm: z.boolean().optional(),
+  })
+  .strict();
+const retentionPolicyCreateSchema = z
+  .object({
+    dataCategory: z.enum(RETENTION_CATEGORIES),
+    retentionDays: z.number().int().min(0).max(36500).nullable(),
+    description: z.string().trim().min(2).max(2000).optional(),
+    legalBasis: z.string().trim().min(2).max(2000).optional(),
+  })
+  .strict();
 const retentionPolicyUpdateSchema = z
   .object({
     retentionDays: z.number().int().min(0).max(36500).nullable().optional(),
@@ -154,6 +199,7 @@ const retentionPolicyUpdateSchema = z
     legalBasis: z.string().trim().min(2).max(2000).nullable().optional(),
     isActive: z.boolean().optional(),
   })
+  .strict()
   .refine(
     (value) =>
       value.retentionDays !== undefined ||
@@ -310,9 +356,7 @@ function adminEventView(event: PrivacyRequestEventRow) {
 }
 
 async function recordRequestEvent(
-  tx: Parameters<
-    Parameters<ReturnType<typeof requireDb>["transaction"]>[0]
-  >[0],
+  tx: Parameters<Parameters<ReturnType<typeof requireDb>["transaction"]>[0]>[0],
   event: {
     requestId: string;
     actorUserId?: string | null;
@@ -337,9 +381,7 @@ async function recordRequestEvent(
 }
 
 async function recordAudit(
-  tx: Parameters<
-    Parameters<ReturnType<typeof requireDb>["transaction"]>[0]
-  >[0],
+  tx: Parameters<Parameters<ReturnType<typeof requireDb>["transaction"]>[0]>[0],
   entry: {
     actorUserId?: string | null;
     action: string;
@@ -371,10 +413,7 @@ async function sendVerificationEmail(
     });
     return true;
   } catch {
-    logger.warn(
-      { reference },
-      "Privacy verification email was not accepted",
-    );
+    logger.warn({ reference }, "Privacy verification email was not accepted");
     return false;
   }
 }
@@ -460,9 +499,28 @@ router.post("/privacy/requests", async (request, response, next) => {
           !existing.verificationTokenHash ||
           !existing.verificationExpiresAt ||
           existing.verificationExpiresAt.getTime() <= Date.now();
+        // H6: unauthenticated refreshes are capped per request/day.
+        let reissueCapped = false;
+        if (!selfRequest && existing.status === "IDENTITY_PENDING") {
+          const [recent] = await tx
+            .select({ value: count() })
+            .from(privacyRequestEvents)
+            .where(
+              and(
+                eq(privacyRequestEvents.requestId, existing.id),
+                eq(privacyRequestEvents.action, "VERIFICATION_SENT"),
+                gt(
+                  privacyRequestEvents.createdAt,
+                  new Date(Date.now() - PRIVACY_REISSUE_WINDOW_MS),
+                ),
+              ),
+            );
+          reissueCapped = (recent?.value ?? 0) > PRIVACY_REISSUE_MAX_PER_DAY;
+        }
         if (
           existing.status === "IDENTITY_PENDING" &&
-          (selfRequest || tokenExpired)
+          (selfRequest || tokenExpired) &&
+          !reissueCapped
         ) {
           const issued = issuePrivacyToken(PRIVACY_VERIFICATION_TTL_MS);
           const [refreshed] = await tx
@@ -471,7 +529,10 @@ router.post("/privacy/requests", async (request, response, next) => {
               verificationTokenHash: issued.tokenHash,
               verificationExpiresAt: issued.expiresAt,
               verificationUsedAt: null,
-              verificationAttempts: 0,
+              // H6: never reset the attempt counter for an
+              // unauthenticated duplicate; only the authenticated
+              // owner refresh resets it.
+              ...(selfRequest ? { verificationAttempts: 0 } : {}),
               updatedAt: new Date(),
             })
             .where(eq(privacyRequests.id, existing.id))
@@ -582,20 +643,24 @@ router.post("/privacy/requests", async (request, response, next) => {
         result.verificationToken,
       );
     }
-    // C2: a duplicate from anyone but the authenticated owner gets the
-    // neutral fresh-submission wording — never the request's real status.
-    // The reference is the request's own (the requester already holds it
-    // from their first submission); the status is always IDENTITY_PENDING
-    // here, whether the open request is pending, submitted or in review.
+    // C2/H6: a duplicate from anyone but the authenticated owner gets
+    // neutral wording, never the request's real status, and never its
+    // reference — knowing an email must not disclose it.
     if (result.duplicate && !result.self) {
       return response.status(202).json({
-        reference: result.request.reference,
+        // H6: never return the existing request's reference to an
+        // unauthenticated duplicate submission.
+        reference: null,
         status: "IDENTITY_PENDING",
         message: "Check your email to verify this request",
       });
     }
     return response.status(202).json({
-      reference: result.request.reference,
+      // A refreshed duplicate (expired-token resend) is still an
+      // unauthenticated duplicate: no reference (H6). Fresh submissions
+      // and the authenticated owner keep theirs.
+      reference:
+        result.resend && !result.self ? null : result.request.reference,
       status: result.request.status,
       message:
         result.request.status === "IDENTITY_PENDING"
@@ -619,7 +684,7 @@ router.post(
   "/privacy/requests/:reference/verify",
   async (request, response, next) => {
     try {
-      const reference = z.string().min(1).max(40).parse(request.params.reference);
+      const reference = privacyReferenceSchema.parse(request.params.reference);
       const input = privacyVerifySchema.parse(request.body);
       const database = requireDb();
       await rateLimitPrivacyRequest(
@@ -778,7 +843,9 @@ router.post(
       // caller proved ownership of the requester's inbox, so they get
       // the fresh status token.
       if (verified.outcome !== "VERIFIED" && verified.outcome !== "REISSUED")
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(404)
+          .json({ error: "Privacy request not found" });
       return response.json({
         reference: verified.request.reference,
         status: verified.request.status,
@@ -816,7 +883,8 @@ router.post(
   "/privacy/requests/:reference/status/reissue",
   async (request, response, next) => {
     try {
-      const reference = z.string().min(1).max(40).parse(request.params.reference);
+      parseEmptyBody(request.body);
+      const reference = privacyReferenceSchema.parse(request.params.reference);
       const database = requireDb();
       await rateLimitPrivacyRequest(
         database,
@@ -832,6 +900,28 @@ router.post(
           .limit(1)
           .for("update");
         if (!row) return null;
+        // H6: terminal requests get no reissue, reissues are capped
+        // per request/day, and the attempt counter is never reset by
+        // this unauthenticated endpoint. All refusals keep the same
+        // neutral 202, so none of this is an oracle.
+        if (
+          (PRIVACY_TERMINAL_STATUSES as readonly string[]).includes(row.status)
+        )
+          return null;
+        const [recent] = await tx
+          .select({ value: count() })
+          .from(privacyRequestEvents)
+          .where(
+            and(
+              eq(privacyRequestEvents.requestId, row.id),
+              eq(privacyRequestEvents.action, "VERIFICATION_SENT"),
+              gt(
+                privacyRequestEvents.createdAt,
+                new Date(Date.now() - PRIVACY_REISSUE_WINDOW_MS),
+              ),
+            ),
+          );
+        if ((recent?.value ?? 0) > PRIVACY_REISSUE_MAX_PER_DAY) return null;
         const now = new Date();
         const verification = issuePrivacyToken(
           PRIVACY_VERIFICATION_TTL_MS,
@@ -842,7 +932,6 @@ router.post(
           .set({
             verificationTokenHash: verification.tokenHash,
             verificationExpiresAt: verification.expiresAt,
-            verificationAttempts: 0,
             updatedAt: now,
           })
           .where(eq(privacyRequests.id, row.id));
@@ -855,11 +944,7 @@ router.post(
         return { email: row.email, token: verification.token };
       });
       if (reissued) {
-        await sendVerificationEmail(
-          reissued.email,
-          reference,
-          reissued.token,
-        );
+        await sendVerificationEmail(reissued.email, reference, reissued.token);
       }
       return response.status(202).json({
         message:
@@ -883,7 +968,7 @@ router.get(
   "/privacy/requests/:reference/status",
   async (request, response, next) => {
     try {
-      const reference = z.string().min(1).max(40).parse(request.params.reference);
+      const reference = privacyReferenceSchema.parse(request.params.reference);
       // Prompt J Run 4, fix-9 residual: the ?token= query fallback is
       // gone — the status token travels in the x-privacy-status-token
       // header only. PR #75 moved the verification token to a #verify=
@@ -895,7 +980,9 @@ router.get(
       // 401 as for a missing token.
       const headerToken = request.headers["x-privacy-status-token"];
       const token =
-        typeof headerToken === "string" && headerToken.length > 0
+        typeof headerToken === "string" &&
+        headerToken.length >= 32 &&
+        headerToken.length <= 256
           ? headerToken
           : undefined;
       const database = requireDb();
@@ -1195,129 +1282,169 @@ router.get(
 // browser's localStorage gate still enforces it immediately) and GET the
 // server choice on load, adopting it when present: a withdrawal honoured
 // server-side survives the visitor clearing localStorage.
-const analyticsConsentSchema = z.object({
-  visitorId: z.string().uuid(),
-  choice: z.enum(["granted", "denied"]),
-});
-router.post(
-  "/privacy/consent/analytics",
-  async (request, response, next) => {
-    try {
-      const input = analyticsConsentSchema.parse(request.body);
-      const database = requireDb();
-      await enforceAuthRateLimit(
+const analyticsConsentSchema = z
+  .object({
+    visitorId: z.string().uuid(),
+    choice: z.enum(["granted", "denied"]),
+  })
+  .strict();
+const analyticsConsentQuerySchema = z
+  .object({ visitorId: z.string().uuid() })
+  .strict();
+router.post("/privacy/consent/analytics", async (request, response, next) => {
+  try {
+    const input = analyticsConsentSchema.parse(request.body);
+    const database = requireDb();
+    await enforceAuthRateLimit(
+      database,
+      "ANALYTICS_CONSENT",
+      authRateLimitSubject(request.ip || "unknown", "*"),
+      AUTH_RATE_LIMIT_POLICIES.ANALYTICS_CONSENT,
+    );
+    // Optional auth, never required: a signed-in visitor gets the
+    // ledger row as well. A bad or missing session is simply anonymous.
+    const auth = await readSession(request).catch(() => null);
+    // Signed-cookie binding: a bound record may only be changed by
+    // the browser holding the matching cookie (signed-in requests
+    // are exempt — see lib/analytics-consent.ts).
+    const bindingAvailable = analyticsBindingAvailable();
+    if (bindingAvailable && !auth) {
+      const existing = await latestAnonymousAnalyticsConsentRecord(
         database,
-        "ANALYTICS_CONSENT",
-        authRateLimitSubject(request.ip || "unknown", "*"),
-        AUTH_RATE_LIMIT_POLICIES.ANALYTICS_CONSENT,
+        input.visitorId,
       );
-      // Optional auth, never required: a signed-in visitor gets the
-      // ledger row as well. A bad or missing session is simply anonymous.
-      const auth = await readSession(request).catch(() => null);
-      const recorded = await database.transaction(async (tx) => {
-        await recordAnonymousAnalyticsConsent(
-          tx,
+      if (
+        existing?.bound &&
+        !analyticsVisitorCookieValid(
+          request.cookies?.[ANALYTICS_VISITOR_COOKIE],
           input.visitorId,
-          input.choice,
-        );
-        if (auth) {
-          const [event] = await tx
-            .insert(privacyConsentEvents)
-            .values(
-              analyticsConsentEvent({
-                subjectType: "ACCOUNT",
-                subjectId: auth.userId,
-                email: auth.email.toLowerCase(),
-                choice: input.choice,
-              }),
-            )
-            .returning();
-          await writeAuditLog(tx, {
-            actorUserId: auth.userId,
-            action:
-              input.choice === "granted"
-                ? "PRIVACY_CONSENT_GIVEN"
-                : "PRIVACY_CONSENT_WITHDRAWN",
-            // Prompt J Run 4 (H3-1) fix: AuditEntry requires entityType
-            // (the prepared code omitted it and failed typecheck). The
-            // target row is the consent ledger event, so it names that
-            // table's subject, per lib/audit.ts's convention.
-            entityType: "PRIVACY_CONSENT_EVENT",
-            entityId: event.id,
-            metadata: {
+        )
+      )
+        return response.status(403).json({
+          error: "Analytics consent is bound to another browser",
+        });
+    }
+    const recorded = await database.transaction(async (tx) => {
+      await recordAnonymousAnalyticsConsent(
+        tx,
+        input.visitorId,
+        input.choice,
+        bindingAvailable,
+      );
+      if (auth) {
+        const [event] = await tx
+          .insert(privacyConsentEvents)
+          .values(
+            analyticsConsentEvent({
               subjectType: "ACCOUNT",
               subjectId: auth.userId,
-              purpose: "ANALYTICS",
-            },
-          });
-          return { source: "ledger" as const };
-        }
-        return { source: "server" as const };
-      });
-      return response.status(201).json({
-        choice: input.choice,
-        source: recorded.source,
-        message:
-          input.choice === "granted"
-            ? "Analytics consent recorded."
-            : "Analytics consent withdrawn. Nothing is collected, and a withdrawal never deletes anything else.",
-      });
-    } catch (error) {
-      if (isPrivacySchemaUnavailable(error))
-        return response.status(503).json({
-          error: "Privacy features are temporarily unavailable",
-          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
-        });
-      return next(error);
-    }
-  },
-);
-
-router.get(
-  "/privacy/consent/analytics",
-  async (request, response, next) => {
-    try {
-      const visitorId = z.string().uuid().parse(request.query.visitorId);
-      const database = requireDb();
-      // A signed-in visitor's ledger row is the DPDP record; the
-      // browser-state (audit) row is what the banner reconciles
-      // against. Prefer the ledger when both exist and disagree — the
-      // identified record is the one the team acts on.
-      const auth = await readSession(request).catch(() => null);
-      if (auth) {
-        const [latest] = await database
-          .select({ action: privacyConsentEvents.action })
-          .from(privacyConsentEvents)
-          .where(
-            and(
-              eq(privacyConsentEvents.subjectType, "ACCOUNT"),
-              eq(privacyConsentEvents.subjectId, auth.userId),
-              eq(privacyConsentEvents.purpose, "ANALYTICS"),
-            ),
+              email: auth.email.toLowerCase(),
+              choice: input.choice,
+            }),
           )
-          .orderBy(desc(privacyConsentEvents.createdAt))
-          .limit(1);
-        if (latest)
-          return response.json({
-            choice: latest.action === "GIVEN" ? "granted" : "denied",
-            source: "ledger",
-          });
-      }
-      const choice = await latestAnonymousAnalyticsConsent(
-        database,
-        visitorId,
-      );
-      return response.json({ choice, source: "server" });
-    } catch (error) {
-      if (isPrivacySchemaUnavailable(error))
-        return response.status(503).json({
-          error: "Privacy features are temporarily unavailable",
-          code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+          .returning();
+        await writeAuditLog(tx, {
+          actorUserId: auth.userId,
+          action:
+            input.choice === "granted"
+              ? "PRIVACY_CONSENT_GIVEN"
+              : "PRIVACY_CONSENT_WITHDRAWN",
+          // Prompt J Run 4 (H3-1) fix: AuditEntry requires entityType
+          // (the prepared code omitted it and failed typecheck). The
+          // target row is the consent ledger event, so it names that
+          // table's subject, per lib/audit.ts's convention.
+          entityType: "PRIVACY_CONSENT_EVENT",
+          entityId: event.id,
+          metadata: {
+            subjectType: "ACCOUNT",
+            subjectId: auth.userId,
+            purpose: "ANALYTICS",
+          },
         });
-      return next(error);
+        return { source: "ledger" as const };
+      }
+      return { source: "server" as const };
+    });
+    const bindingCookie = issueAnalyticsVisitorCookie(input.visitorId);
+    if (bindingCookie)
+      response.cookie(ANALYTICS_VISITOR_COOKIE, bindingCookie, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: sessionCookieSecure(),
+        path: "/",
+        maxAge: 180 * 24 * 60 * 60 * 1000,
+      });
+    return response.status(201).json({
+      choice: input.choice,
+      source: recorded.source,
+      message:
+        input.choice === "granted"
+          ? "Analytics consent recorded."
+          : "Analytics consent withdrawn. Nothing is collected, and a withdrawal never deletes anything else.",
+    });
+  } catch (error) {
+    if (isPrivacySchemaUnavailable(error))
+      return response.status(503).json({
+        error: "Privacy features are temporarily unavailable",
+        code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+      });
+    return next(error);
+  }
+});
+
+router.get("/privacy/consent/analytics", async (request, response, next) => {
+  try {
+    const { visitorId } = analyticsConsentQuerySchema.parse(request.query);
+    const database = requireDb();
+    // A signed-in visitor's ledger row is the DPDP record; the
+    // browser-state (audit) row is what the banner reconciles
+    // against. Prefer the ledger when both exist and disagree — the
+    // identified record is the one the team acts on.
+    const auth = await readSession(request).catch(() => null);
+    if (auth) {
+      const [latest] = await database
+        .select({ action: privacyConsentEvents.action })
+        .from(privacyConsentEvents)
+        .where(
+          and(
+            eq(privacyConsentEvents.subjectType, "ACCOUNT"),
+            eq(privacyConsentEvents.subjectId, auth.userId),
+            eq(privacyConsentEvents.purpose, "ANALYTICS"),
+          ),
+        )
+        .orderBy(desc(privacyConsentEvents.createdAt))
+        .limit(1);
+      if (latest)
+        return response.json({
+          choice: latest.action === "GIVEN" ? "granted" : "denied",
+          source: "ledger",
+        });
     }
-  },
-);
+    const record = await latestAnonymousAnalyticsConsentRecord(
+      database,
+      visitorId,
+    );
+    // A bound record is only readable by the browser holding the
+    // matching cookie; anyone else learns nothing (choice: null,
+    // exactly like a visitor who never chose).
+    if (
+      record?.bound &&
+      !analyticsVisitorCookieValid(
+        request.cookies?.[ANALYTICS_VISITOR_COOKIE],
+        visitorId,
+      )
+    )
+      return response.json({ choice: null, source: "server" });
+    return response.json({ choice: record?.choice ?? null, source: "server" });
+  } catch (error) {
+    if (isPrivacySchemaUnavailable(error))
+      return response.status(503).json({
+        error: "Privacy features are temporarily unavailable",
+        code: "PRIVACY_TEMPORARILY_UNAVAILABLE",
+      });
+    return next(error);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Admin: privacy queue
@@ -1329,7 +1456,10 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminPrivacyRequestQuerySchema.parse(request.query);
-      const pagination = parseAdminListPagination(query);
+      const pagination = parseAdminListPagination({
+        limit: query.limit,
+        offset: query.offset,
+      });
       const database = requireDb();
       const filters = [];
       if (query.status) filters.push(eq(privacyRequests.status, query.status));
@@ -1378,12 +1508,21 @@ router.get(
         .where(eq(privacyRequests.id, requestId))
         .limit(1);
       if (!row)
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(404)
+          .json({ error: "Privacy request not found" });
       const history = await database
         .select()
         .from(privacyRequestEvents)
         .where(eq(privacyRequestEvents.requestId, row.id))
         .orderBy(desc(privacyRequestEvents.createdAt));
+      // Sensitive-read audit (best-effort): who opened this request.
+      await writeAuditLogBestEffort(database, {
+        actorUserId: request.auth!.userId,
+        action: "ADMIN_PRIVACY_REQUEST_READ",
+        entityType: "PRIVACY_REQUEST",
+        entityId: row.id,
+      });
       return response.json({
         request: adminRequestView(row),
         history: history.map(adminEventView),
@@ -1411,7 +1550,10 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminConsentEventsQuerySchema.parse(request.query);
-      const pagination = parseAdminListPagination(query);
+      const pagination = parseAdminListPagination({
+        limit: query.limit,
+        offset: query.offset,
+      });
       const database = requireDb();
       const filters = [];
       if (query.action)
@@ -1487,9 +1629,17 @@ router.patch(
             input.status,
           );
           if (input.status === "FULFILLED")
+            // M9: evaluate the POST-patch hold state — a patch that
+            // applies a hold and fulfils in one call must be refused,
+            // and one that releases the hold and fulfils is allowed.
             assertFulfillable({
               status: row.status as PrivacyRequestStatus,
-              holdReason: row.holdReason,
+              holdReason:
+                input.holdReason !== undefined
+                  ? input.holdReason
+                  : input.holdReleased
+                    ? null
+                    : row.holdReason,
             });
           patch.status = input.status;
           if (input.status === "FULFILLED" || input.status === "REJECTED") {
@@ -1555,7 +1705,9 @@ router.patch(
         return next;
       });
       if (!updated)
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(404)
+          .json({ error: "Privacy request not found" });
       // Status changes are worth an email; a failed send never rolls the
       // change back.
       if (
@@ -1610,7 +1762,9 @@ router.post(
         return created;
       });
       if (!event)
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(404)
+          .json({ error: "Privacy request not found" });
       return response.status(201).json({
         event: {
           id: event.id,
@@ -1701,8 +1855,7 @@ router.post(
           )
           .orderBy(desc(privacyRequestEvents.createdAt))
           .limit(1);
-        if (!pending)
-          return { outcome: "NO_PENDING_REQUEST" as const };
+        if (!pending) return { outcome: "NO_PENDING_REQUEST" as const };
         if (pending.actorUserId === request.auth!.userId)
           return { outcome: "SAME_ADMIN" as const };
         // Prompt J Run 4, boundary-(c): the pending request expires.
@@ -1778,7 +1931,9 @@ router.post(
         };
       });
       if (outcome.outcome === "NOT_FOUND")
-        return response.status(404).json({ error: "Privacy request not found" });
+        return response
+          .status(404)
+          .json({ error: "Privacy request not found" });
       if (outcome.outcome === "ALREADY_VERIFIED")
         return response
           .status(409)
@@ -1806,10 +1961,12 @@ router.post(
             "This verification request has expired. Ask a different admin to request verification again.",
           code: "VERIFY_REQUEST_EXPIRED",
         });
+      // M9: the status token is the requester's credential and is
+      // never returned to an admin; the requester reissues it via the
+      // emailed verification link.
       return response.json({
         reference: outcome.request.reference,
         status: outcome.request.status,
-        statusToken: outcome.statusToken,
       });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -1863,9 +2020,7 @@ router.post(
       const [existing] = await database
         .select({ id: privacyRetentionPolicies.id })
         .from(privacyRetentionPolicies)
-        .where(
-          eq(privacyRetentionPolicies.dataCategory, input.dataCategory),
-        )
+        .where(eq(privacyRetentionPolicies.dataCategory, input.dataCategory))
         .limit(1);
       if (existing)
         return response.status(409).json({
@@ -1958,7 +2113,9 @@ router.patch(
         return [policy];
       });
       if (!updated)
-        return response.status(404).json({ error: "Retention policy not found" });
+        return response
+          .status(404)
+          .json({ error: "Retention policy not found" });
       return response.json({ policy: updated });
     } catch (error) {
       if (isPrivacySchemaUnavailable(error))
@@ -1983,7 +2140,8 @@ router.get(
         .from(privacyRetentionPolicies)
         .where(eq(privacyRetentionPolicies.isActive, true));
       const byCategory = new Map<string, (typeof policies)[number]>();
-      for (const policy of policies) byCategory.set(policy.dataCategory, policy);
+      for (const policy of policies)
+        byCategory.set(policy.dataCategory, policy);
       const now = new Date();
       const categories: Array<{
         category: RetentionCategory;

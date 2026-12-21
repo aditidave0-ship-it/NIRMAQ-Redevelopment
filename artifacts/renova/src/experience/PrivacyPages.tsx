@@ -78,11 +78,29 @@ function PrivacyDraft() {
         </p>
       </article>
       <article>
+        <h2>Enquiry delivery — Web3Forms</h2>
+        <p>
+          Website enquiries (contact, registration, feasibility and
+          requirement forms) are delivered by{" "}
+          <strong>Web3Forms</strong>, our enquiry delivery processor, to
+          NIRMAQ&apos;s email inbox at info@nirmaq.in. Web3Forms
+          processes the details you submit only to deliver that email.
+          NIRMAQ&apos;s email inbox is the{" "}
+          <strong>system of record for enquiries</strong> — enquiries are
+          not stored in a website database. If you would rather not use
+          the form processor, email info@nirmaq.in directly.
+        </p>
+      </article>
+      <article>
         <h2>Storage and retention</h2>
         <p>
-          Enquiries and platform records are designed to use NIRMAQ&apos;s API
-          and database. Do not submit sensitive documents through a
-          feature unless it explicitly confirms that secure upload is enabled.
+          Enquiries are held in NIRMAQ&apos;s email inbox (see above).
+          Account and platform records are designed to use NIRMAQ&apos;s
+          API and database. Drafts you prepare on feasibility pages are
+          saved only in your own browser, expire after 30 days, and are
+          cleared from your device once sent. Do not submit sensitive
+          documents through a feature unless it explicitly confirms that
+          secure upload is enabled.
         </p>
         <p>
           <strong>Retention period:</strong> [OWNER: specify periods by data

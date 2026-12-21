@@ -77,6 +77,9 @@ export type AuthChallengeVerification = {
 export async function verifyAuthChallengeToken(
   _token: string | undefined,
 ): Promise<AuthChallengeVerification> {
+  // Oversized tokens are refused without ever reaching a provider.
+  if (_token !== undefined && _token.length > 4096)
+    return { configured: false, verified: false };
   return { configured: false, verified: false };
 }
 
@@ -91,6 +94,10 @@ export function authChallengeRequiredError(): Error & {
   const error = new Error(
     "Additional verification is required. Please complete the verification challenge and try again.",
   );
-  Object.assign(error, { status: 429, code: "AUTH_CHALLENGE_REQUIRED" });
+  Object.assign(error, {
+    status: 429,
+    code: "AUTH_CHALLENGE_REQUIRED",
+    retryAfterSeconds: 60,
+  });
   return error as Error & { status: number; code: string };
 }

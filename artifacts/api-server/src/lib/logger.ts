@@ -9,6 +9,8 @@ export const logger = pino({
   redact: [
     "req.headers.authorization",
     "req.headers.cookie",
+    "req.headers['x-privacy-status-token']",
+    "req.headers['x-renova-cron-secret']",
     "res.headers['set-cookie']",
     "req.body.password",
     "req.body.currentPassword",

@@ -3,3 +3,9 @@
 
 # No need to store the pnpm store twice.
 .local
+
+# Secrets and non-runtime content: never ship in the deployed image
+.env*
+.conversation
+attached_assets
+docs

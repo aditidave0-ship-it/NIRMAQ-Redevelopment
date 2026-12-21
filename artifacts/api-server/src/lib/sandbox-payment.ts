@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export function sandboxPaymentConfig(env: NodeJS.ProcessEnv = process.env) {
   if (
     env.VERCEL_ENV === "production" ||
+    env.NODE_ENV === "production" ||
     env.RENOVA_PAYMENTS_MODE !== "sandbox" ||
     !/^rzp_test_[A-Za-z0-9]+$/.test(env.RAZORPAY_TEST_KEY_ID ?? "") ||
     !env.RAZORPAY_TEST_KEY_SECRET ||

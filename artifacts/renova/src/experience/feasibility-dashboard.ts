@@ -33,6 +33,17 @@
  */
 
 import type { RequirementEnquiryDetails } from "./requirement-enquiry.ts";
+import { isMapsLink } from "../lib/maps-link.ts";
+import {
+  DOCUMENT_EXTENSIONS,
+  parseNumericInput,
+  validateEnquiryFields,
+  validateNumericField,
+  validateTextField,
+  type FieldErrors,
+} from "../lib/validation.ts";
+
+export { isMapsLink };
 
 export const DISTRICT_OPTIONS = ["Mumbai City", "Mumbai Sub"] as const;
 export const TALUKA_OPTIONS = [
@@ -245,8 +256,8 @@ export const DASHBOARD_SECTIONS: DashboardSection[] = [
 ];
 
 function parseNonNegative(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, ""));
-  return Number.isFinite(num) && num >= 0 ? num : null;
+  const num = parseNumericInput(value);
+  return num !== null && num >= 0 ? num : null;
 }
 
 /** Total members: residential + commercial. Null while either side is not a number. */
@@ -272,14 +283,6 @@ export function plotAreaSqft(answers: DashboardAnswers): number | null {
   return Math.round(sqm * 10.764);
 }
 
-/** Loose check that a pasted link looks like a Google Maps link. Drives a warning note only — it never blocks. */
-export function isMapsLink(value: string): boolean {
-  const v = value.trim().toLowerCase();
-  return (
-    v.startsWith("http") &&
-    (v.includes("google.") || v.includes("goo.gl") || v.includes("maps"))
-  );
-}
 
 /** Whether the society has given this section, in the form the section asks for. */
 export function isSectionGiven(
@@ -353,32 +356,70 @@ export const EMPTY_DASHBOARD_CONTACT: DashboardContact = {
   consent: false,
 };
 
+/**
+ * Per-field validation for sending the record (inline + focus-first).
+ * Contact fields use the shared enquiry validation; every other
+ * field is capped/range-checked before Web3Forms.
+ */
+export function validateDashboardSendFields(
+  answers: DashboardAnswers,
+  contact: DashboardContact,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const check = (field: string, error: string | null) => {
+    if (error) errors[field] = error;
+  };
+  const enquiry = validateEnquiryFields({
+    name: answers.contactPerson,
+    organizationName: answers.societyName,
+    email: contact.email,
+    phone: contact.phone,
+    consent: contact.consent,
+  });
+  if (enquiry.name) errors.contactPerson = enquiry.name.replace("your name", "the contact person for your society");
+  if (enquiry.organizationName)
+    errors.societyName = enquiry.organizationName.replace("your organization", "the name of your housing society");
+  if (enquiry.email) errors.email = enquiry.email;
+  if (enquiry.phone) errors.phone = enquiry.phone;
+  if (enquiry.consent) errors.consent = enquiry.consent;
+  check("ctsNumber", validateTextField(answers.ctsNumber, { label: "CTS No. / F.P. No.", min: 1, max: 120, required: true }));
+  if (!answers.district.trim())
+    errors.district = "Please choose the district your society is in.";
+  else if (!DISTRICT_OPTIONS.includes(answers.district as (typeof DISTRICT_OPTIONS)[number]))
+    errors.district = "Please choose a district from the list.";
+  if (answers.taluka && !TALUKA_OPTIONS.includes(answers.taluka as (typeof TALUKA_OPTIONS)[number]))
+    errors.taluka = "Please choose a taluka from the list.";
+  check("village", validateTextField(answers.village, { label: "village", max: 120 }));
+  check("address", validateTextField(answers.address, { label: "society address", max: 1000, multiline: true }));
+  if (answers.googleLocation.trim() !== "" && !isMapsLink(answers.googleLocation))
+    errors.googleLocation =
+      "The Google Location does not look like a Google Maps link — please paste the link from Google Maps Share, or leave it blank.";
+  check("plotAreaSqm", validateNumericField(answers.plotAreaSqm, { label: "the plot area in square metres", min: 0.01, max: 10_000_000 }));
+  if (answers.roadWidth && !ROAD_WIDTH_OPTIONS.includes(answers.roadWidth as (typeof ROAD_WIDTH_OPTIONS)[number]))
+    errors.roadWidth = "Please choose a road width from the list.";
+  if (answers.propertyCard && !PROPERTY_CARD_OPTIONS.includes(answers.propertyCard as (typeof PROPERTY_CARD_OPTIONS)[number]))
+    errors.propertyCard = "Please choose a property card status from the list.";
+  check("resMembers", validateNumericField(answers.resMembers, { label: "the number of residential members", min: 0, max: 100_000, integer: true }));
+  check("comMembers", validateNumericField(answers.comMembers, { label: "the number of commercial members", min: 0, max: 100_000, integer: true }));
+  check("resArea", validateNumericField(answers.resArea, { label: "the residential carpet area", min: 0, max: 10_000_000 }));
+  check("comArea", validateNumericField(answers.comArea, { label: "the commercial carpet area", min: 0, max: 10_000_000 }));
+  check("additionalInfo", validateTextField(answers.additionalInfo, { label: "additional information", max: 4000, multiline: true }));
+  check("role", validateTextField(contact.role, { label: "role", max: 120 }));
+  for (const [field, files] of [["conveyanceFiles", answers.conveyanceFiles], ["dpRemarkFiles", answers.dpRemarkFiles]] as const) {
+    if (!Array.isArray(files) || files.length > 20)
+      errors[field] = "Please choose at most 20 files.";
+    else if (files.some((name) => typeof name !== "string" || name.length > 255 || !DOCUMENT_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))))
+      errors[field] = `Please choose only ${DOCUMENT_EXTENSIONS.join(", ")} files.`;
+  }
+  return errors;
+}
+
 /** Validation errors for sending the record, in plain language. Empty means it can be sent. */
 export function validateDashboardSend(
   answers: DashboardAnswers,
   contact: DashboardContact,
 ): string[] {
-  const errors: string[] = [];
-  if (!answers.societyName.trim())
-    errors.push("Please enter the name of your housing society.");
-  if (!answers.ctsNumber.trim())
-    errors.push("Please enter the CTS No. / F.P. No. of your plot.");
-  if (!answers.district.trim())
-    errors.push("Please choose the district your society is in.");
-  if (!answers.contactPerson.trim())
-    errors.push("Please enter the contact person for your society.");
-  if (!contact.phone.trim())
-    errors.push("Please enter a contact phone number.");
-  if (
-    !contact.email.trim() ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim())
-  )
-    errors.push("Please enter a valid contact email address.");
-  if (!contact.consent)
-    errors.push(
-      "Please tick the consent box so NIRMAQ may contact your society about this enquiry.",
-    );
-  return errors;
+  return Object.values(validateDashboardSendFields(answers, contact));
 }
 
 function orNotGiven(value: string): string {
@@ -417,7 +458,13 @@ export function buildDashboardEnquiryDetails(
     `District: ${orNotGiven(answers.district)}`,
     `Taluka: ${orNotGiven(answers.taluka)}`,
     `Village: ${orNotGiven(answers.village)}`,
-    `Google Location: ${orNotGiven(answers.googleLocation)}`,
+    `Google Location: ${
+      answers.googleLocation.trim() === ""
+        ? "Not given yet"
+        : isMapsLink(answers.googleLocation)
+          ? answers.googleLocation.trim()
+          : "Omitted — not a recognised Google Maps link"
+    }`,
     `Society Address: ${orNotGiven(answers.address)}`,
     answers.plotAreaSqm.trim() === ""
       ? "Plot Area: not given yet"

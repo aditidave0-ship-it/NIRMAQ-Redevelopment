@@ -34,6 +34,12 @@ import { PrivacyRequestPage } from "./experience/PrivacyRequestPage";
 import { sendRequirementEnquiry } from "./experience/requirement-enquiry";
 import { submitWeb3FormsEnquiry } from "./lib/web3forms";
 import {
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  validateEnquiryFields,
+  type FieldErrors,
+} from "./lib/validation";
+import {
   lazy,
   Suspense,
   useDeferredValue,
@@ -120,15 +126,6 @@ const Stage0Spike = import.meta.env.DEV
 
 function cn(...values: Array<string | false | null | undefined>) {
   return values.filter(Boolean).join(" ");
-}
-
-function readStoredArray<T>(key: string): T[] {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
 }
 
 function Logo({ variant = "navy" }: { variant?: "navy" | "ivory" }) {
@@ -410,6 +407,7 @@ function Regulations() {
           <Search size={17} />
           <input
             type="search"
+            maxLength={160}
             placeholder="Search codes, topics, or authorities"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -1495,7 +1493,7 @@ function ProjectsDirectory() {
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search by society, area or status"
                 aria-label="Search projects"
-              />
+               type="search" name="search" maxLength={160} />
             </label>
             <span>
               {visibleProjects.length}{" "}
@@ -1740,7 +1738,7 @@ function EcosystemDirectory() {
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search developers, PMCs, architects or redevelopment professionals..."
                 aria-label="Search the redevelopment ecosystem"
-              />
+               name="search" maxLength={160} />
             </label>
             <div
               className="ecosystem-category-filters"
@@ -2121,6 +2119,20 @@ function NetworkRegistrationPage({
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="working-field-error" id={`registration-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field]
+      ? `registration-${field}-error`
+      : undefined,
+  });
   const [form, setForm] = useState({
     name: "",
     organisation: "",
@@ -2135,13 +2147,36 @@ function NetworkRegistrationPage({
   });
   const setField = (key: keyof typeof form, value: string | boolean) =>
     setForm((current) => ({ ...current, [key]: value }));
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setSubmitting(true);
+    if (submittingRef.current) return; // prevent double submit
+    // Proper client validation before Web3Forms — not HTML5 alone.
+    const errors = validateEnquiryFields({
+      name: form.name,
+      organizationName: form.organisation,
+      email: form.email,
+      phone: form.phone,
+      city: form.city,
+      actorType: role === "Contact" ? form.interest : role,
+      subject: `${role} registration enquiry`,
+      message: form.message,
+      experienceYears:
+        role === "Contact" ? null : form.experience === "" ? "" : Number(form.experience),
+      consent: form.consent,
+    });
+    // Map shared-helper keys onto this form's field names for focus.
+    const mapped: FieldErrors = {};
+    for (const [key, message] of Object.entries(errors))
+      mapped[key === "organizationName" ? "organisation" : key === "actorType" ? "interest" : key === "experienceYears" ? "experience" : key] = message;
+    setFieldErrors(mapped);
     setSubmitError("");
+    if (Object.keys(mapped).length > 0) {
+      focusFirstFieldError(event.currentTarget, mapped);
+      return;
+    }
+    submittingRef.current = true;
+    setSubmitting(true);
     try {
-      if (!form.consent)
-        throw new Error("Consent is required to submit an enquiry.");
       const reference = await submitWeb3FormsEnquiry({
         name: form.name,
         organizationName: form.organisation,
@@ -2163,6 +2198,7 @@ function NetworkRegistrationPage({
           : "Unable to submit your request.",
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -2179,7 +2215,7 @@ function NetworkRegistrationPage({
           <h1>Thank you, {form.name}.</h1>
           <div>
             Your NIRMAQ reference is <strong>{submitted}</strong>. Your
-            information has been saved and is ready for review.
+            information has been emailed to the NIRMAQ team and is ready for review.
           </div>
           <Link href="/" className="stitch-primary-button">
             Return to NIRMAQ home <ArrowUpRight size={15} />
@@ -2204,7 +2240,7 @@ function NetworkRegistrationPage({
             </p>
           </div>
         </section>
-        <form className="working-form" onSubmit={submit}>
+        <form className="working-form" onSubmit={submit} noValidate>
           <div className="working-form-heading">
             <span>NIRMAQ intake</span>
             <h2>
@@ -2219,15 +2255,17 @@ function NetworkRegistrationPage({
               Full name *
               <input
                 required
+                name="name" minLength={2} maxLength={160} autoComplete="name" {...invalid("name")}
                 value={form.name}
                 onChange={(event) => setField("name", event.target.value)}
                 placeholder="Your full name"
               />
-            </label>
+            {fieldError("name")}</label>
             <label>
               Organisation / Society *
               <input
                 required
+                name="organisation" minLength={2} maxLength={220} autoComplete="organization" {...invalid("organisation")}
                 value={form.organisation}
                 onChange={(event) =>
                   setField("organisation", event.target.value)
@@ -2238,41 +2276,44 @@ function NetworkRegistrationPage({
                     : "Registered organisation name"
                 }
               />
-            </label>
+            {fieldError("organisation")}</label>
             <label>
               Email address *
               <input
                 required
                 type="email"
+                name="email" maxLength={320} autoComplete="email" {...invalid("email")}
                 value={form.email}
                 onChange={(event) => setField("email", event.target.value)}
                 placeholder="name@company.com"
               />
-            </label>
+            {fieldError("email")}</label>
             <label>
               Mobile number *
               <input
                 required
-                inputMode="tel"
-                pattern="[0-9+ ()-]{10,}"
+                name="phone" type="tel" autoComplete="tel" minLength={10} maxLength={40} pattern={PHONE_PATTERN} {...invalid("phone")}
                 value={form.phone}
                 onChange={(event) => setField("phone", event.target.value)}
                 placeholder="+91 98765 43210"
               />
-            </label>
+            {fieldError("phone")}</label>
             <label>
               City / Primary market *
               <input
                 required
+                name="city" minLength={2} maxLength={160} autoComplete="address-level2" {...invalid("city")}
                 value={form.city}
                 onChange={(event) => setField("city", event.target.value)}
               />
-            </label>
+            {fieldError("city")}</label>
             {role === "Contact" ? (
               <label>
                 I represent *
                 <select
                   required
+                  name="interest"
+                  {...invalid("interest")}
                   value={form.interest}
                   onChange={(event) => setField("interest", event.target.value)}
                 >
@@ -2290,29 +2331,34 @@ function NetworkRegistrationPage({
                   required
                   type="number"
                   min="0"
+                name="experience" max="80" step="1" inputMode="numeric" {...invalid("experience")}
                   value={form.experience}
                   onChange={(event) =>
                     setField("experience", event.target.value)
                   }
                   placeholder="e.g. 8"
                 />
-              </label>
+              {fieldError("experience")}</label>
             )}
+            {fieldError("interest")}
             <label className="working-field-wide">
               How can NIRMAQ help? *
               <textarea
                 required
                 rows={5}
+                name="message" minLength={10} maxLength={5000} {...invalid("message")}
                 value={form.message}
                 onChange={(event) => setField("message", event.target.value)}
                 placeholder="Tell us about your projects, requirement or the opportunity you are looking for."
               />
-            </label>
+            {fieldError("message")}</label>
             {/* Honeypot: hidden from people, filled only by bots. */}
             <div aria-hidden="true" style={{ display: "none" }}>
               <label>
                 Website
                 <input
+                  name="website"
+                  maxLength={500}
                   value={form.website}
                   onChange={(event) =>
                     setField("website", event.target.value)
@@ -2326,14 +2372,15 @@ function NetworkRegistrationPage({
               <input
                 required
                 type="checkbox"
+                name="consent" {...invalid("consent")}
                 checked={form.consent}
                 onChange={(event) => setField("consent", event.target.checked)}
               />
               <span>
                 I confirm these details are accurate and permit NIRMAQ to
-                contact me about this request.
+                contact me about this request. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ's email inbox, which is the system of record for enquiries.
               </span>
-            </label>
+            {fieldError("consent")}</label>
           </div>
           {submitError && <p role="alert">{submitError}</p>}
           <button
@@ -2404,7 +2451,7 @@ function FaqPage() {
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search questions"
               aria-label="Search questions"
-            />
+             type="search" name="search" maxLength={160} />
           </label>
           <div className="working-faq-list">
             {visible.map(([question, answer], index) => (

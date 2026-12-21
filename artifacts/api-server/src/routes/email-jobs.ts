@@ -10,6 +10,7 @@ import {
 } from "../lib/enquiry-email-jobs";
 import { isValidCronSecret } from "./rate-limit-maintenance";
 import { sendOperationalAlert } from "../lib/alerts";
+import { parseEmptyBody } from "../lib/validation";
 const router: IRouter = Router();
 
 const JOB_STATUSES = [
@@ -99,6 +100,7 @@ router.post(
   requireRole("ADMIN"),
   async (_req, res, next) => {
     try {
+      parseEmptyBody(_req.body);
       const summary = await processEnquiryEmailJobsWithSummary();
       // Prompt J Run 3 (audit trail) — who triggered a send run is now
       // on the record. Best-effort: the jobs already ran, so a failed

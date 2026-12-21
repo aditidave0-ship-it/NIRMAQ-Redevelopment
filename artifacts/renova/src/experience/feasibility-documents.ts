@@ -33,6 +33,17 @@
  */
 
 import type { RequirementEnquiryDetails } from "./requirement-enquiry.ts";
+import { isMapsLink } from "../lib/maps-link.ts";
+import {
+  CHECKLIST_EXTENSIONS,
+  parseNumericInput,
+  validateEnquiryFields,
+  validateNumericField,
+  validateTextField,
+  type FieldErrors,
+} from "../lib/validation.ts";
+
+export { isMapsLink };
 
 export type DocumentKind =
   | "link"
@@ -175,23 +186,15 @@ export const TEAM_STATUS_LABELS: Record<TeamItemStatus, string> = {
 };
 
 function parseNonNegative(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, ""));
-  return Number.isFinite(num) && num >= 0 ? num : null;
+  const num = parseNumericInput(value);
+  return num !== null && num >= 0 ? num : null;
 }
 
 function parsePositive(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, ""));
-  return Number.isFinite(num) && num > 0 ? num : null;
+  const num = parseNumericInput(value);
+  return num !== null && num > 0 ? num : null;
 }
 
-/** Loose check that a pasted link looks like a Google Maps link. Drives a warning note only — it never blocks. */
-export function isMapsLink(value: string): boolean {
-  const v = value.trim().toLowerCase();
-  return (
-    v.startsWith("http") &&
-    (v.includes("google.") || v.includes("goo.gl") || v.includes("maps"))
-  );
-}
 
 export function bifurcationTotal(answers: DocumentAnswers): number | null {
   const residential = parseNonNegative(answers.bifurcation.residential);
@@ -308,37 +311,74 @@ export const EMPTY_DOCUMENTS_CONTACT: DocumentsContact = {
   consent: false,
 };
 
+/**
+ * Per-field validation for sending the checklist (inline + focus-first).
+ * Contact fields use the shared enquiry validation; every other
+ * field is capped/range-checked before Web3Forms.
+ */
+export function validateDocumentsSendFields(
+  societyName: string,
+  contact: DocumentsContact,
+  answers: DocumentAnswers,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const check = (field: string, error: string | null) => {
+    if (error) errors[field] = error;
+  };
+  const enquiry = validateEnquiryFields({
+    name: contact.name,
+    organizationName: societyName,
+    email: contact.email,
+    phone: contact.phone,
+    consent: contact.consent,
+  });
+  if (enquiry.name) errors.name = enquiry.name.replace("your name", "a committee contact name");
+  if (enquiry.organizationName)
+    errors.societyName = enquiry.organizationName.replace("your organization", "the name of your housing society");
+  if (enquiry.email) errors.email = enquiry.email;
+  if (enquiry.phone) errors.phone = enquiry.phone;
+  if (enquiry.consent) errors.consent = enquiry.consent;
+  check("role", validateTextField(contact.role, { label: "role", max: 120 }));
+  if (answers.google_location.trim() !== "" && !isMapsLink(answers.google_location))
+    errors.google_location =
+      "The Google location does not look like a Google Maps link — please paste the link from Google Maps Share, or leave it blank.";
+  check("cts_number", validateTextField(answers.cts_number, { label: "CTS number", max: 120 }));
+  for (const field of ["dp_remark", "property_card", "conveyance", "member_list"] as const) {
+    const value = answers[field];
+    if (value.trim() !== "" && (value.length > 255 || !CHECKLIST_EXTENSIONS.some((ext) => value.trim().toLowerCase().endsWith(ext))))
+      errors[field] = `Please choose only ${CHECKLIST_EXTENSIONS.join(", ")} files.`;
+  }
+  check("bifurcationResidential", validateNumericField(answers.bifurcation.residential, { label: "the number of residential members", min: 0, max: 100_000, integer: true }));
+  check("bifurcationCommercial", validateNumericField(answers.bifurcation.commercial, { label: "the number of commercial members", min: 0, max: 100_000, integer: true }));
+  if (!Array.isArray(answers.carpet_areas) || answers.carpet_areas.length > 500)
+    errors.carpet_areas = "Please add at most 500 carpet-area rows.";
+  else {
+    for (const row of answers.carpet_areas) {
+      const labelError = validateTextField(row.label, { label: "flat label", max: 120 });
+      const areaError = validateNumericField(row.area, { label: "each flat's carpet area", min: 0.01, max: 1_000_000 });
+      if (labelError || areaError) {
+        errors.carpet_areas = labelError ?? areaError ?? "Please check the carpet-area rows.";
+        break;
+      }
+    }
+  }
+  if (documentsReadiness(answers).totalGiven === 0)
+    errors.documents =
+      "Please give at least one document or detail before sending — the checklist is empty.";
+  check("remarks", validateTextField(answers.remarks, { label: "remarks", min: 2, max: 4000, required: true, multiline: true }));
+  if (errors.remarks && !answers.remarks.trim())
+    errors.remarks =
+      "Please write your remarks — tell us anything specific, like a regulation you want or the extra area percentage you have in mind.";
+  return errors;
+}
+
 /** Validation errors for sending the checklist, in plain language. Empty means it can be sent. */
 export function validateDocumentsSend(
   societyName: string,
   contact: DocumentsContact,
   answers: DocumentAnswers,
 ): string[] {
-  const errors: string[] = [];
-  if (!societyName.trim())
-    errors.push("Please enter the name of your housing society.");
-  if (documentsReadiness(answers).totalGiven === 0)
-    errors.push(
-      "Please give at least one document or detail before sending — the checklist is empty.",
-    );
-  if (!answers.remarks.trim())
-    errors.push(
-      "Please write your remarks — tell us anything specific, like a regulation you want or the extra area percentage you have in mind.",
-    );
-  if (!contact.name.trim())
-    errors.push("Please enter a committee contact name.");
-  if (!contact.phone.trim())
-    errors.push("Please enter a contact phone number.");
-  if (
-    !contact.email.trim() ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim())
-  )
-    errors.push("Please enter a valid contact email address.");
-  if (!contact.consent)
-    errors.push(
-      "Please tick the consent box so NIRMAQ may contact your society about this enquiry.",
-    );
-  return errors;
+  return Object.values(validateDocumentsSendFields(societyName, contact, answers));
 }
 
 function orNotGiven(value: string): string {
@@ -374,7 +414,13 @@ export function buildDocumentsEnquiryDetails(
     "Feasibility documents checklist — sent from the society documents dashboard",
   ];
   briefLines.push(
-    `Google location: ${orNotGiven(answers.google_location)}`,
+    `Google location: ${
+      answers.google_location.trim() === ""
+        ? "Not given yet"
+        : isMapsLink(answers.google_location)
+          ? answers.google_location.trim()
+          : "Omitted — not a recognised Google Maps link"
+    }`,
   );
   briefLines.push(`CTS number: ${orNotGiven(answers.cts_number)}`);
   briefLines.push(fileLine("DP remark", answers.dp_remark));

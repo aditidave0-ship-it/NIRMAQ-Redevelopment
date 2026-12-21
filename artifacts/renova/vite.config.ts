@@ -3,7 +3,6 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
-import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
 
 const rawPort = process.env.PORT ?? '5173';
 
@@ -15,12 +14,38 @@ if (Number.isNaN(port) || port <= 0) {
 
 const basePath = process.env.BASE_PATH ?? '/';
 
-export default defineConfig(async ({ isSsrBuild }) => ({
+// Dev/preview servers bind to localhost by default and only answer
+// known hosts (DNS-rebinding protection). Hosted dev environments
+// that must expose the server — Replit preview, Vercel dev — opt in
+// explicitly: the package `dev`/`serve` scripts pass `--host 0.0.0.0`,
+// or set HOST=0.0.0.0. Production builds (Vercel) never run this
+// server, so the localhost default cannot break deployment.
+const devHost = process.env.HOST ?? '127.0.0.1';
+const allowedHosts = [
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  'nirmaq.in',
+  'www.nirmaq.in',
+  '.vercel.app',
+  '.replit.dev',
+  '.replit.app',
+];
+
+export default defineConfig(async ({ command, isSsrBuild }) => ({
   base: basePath,
   plugins: [
     react(),
     tailwindcss(),
-    runtimeErrorOverlay(),
+    // Dev-only: the runtime error overlay must never ship in a
+    // production bundle.
+    ...(command === 'serve'
+      ? [
+          await import('@replit/vite-plugin-runtime-error-modal').then(
+            (m) => m.default(),
+          ),
+        ]
+      : []),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [
@@ -64,8 +89,8 @@ export default defineConfig(async ({ isSsrBuild }) => ({
   server: {
     port,
     strictPort: true,
-    host: '0.0.0.0',
-    allowedHosts: true,
+    host: devHost,
+    allowedHosts,
     proxy: {
       '/api': {
         target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:5000',
@@ -78,7 +103,7 @@ export default defineConfig(async ({ isSsrBuild }) => ({
   },
   preview: {
     port,
-    host: '0.0.0.0',
-    allowedHosts: true,
+    host: devHost,
+    allowedHosts,
   },
 }));

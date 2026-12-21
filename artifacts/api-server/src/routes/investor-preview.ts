@@ -1,4 +1,5 @@
 import { Router, type IRouter, type RequestHandler } from "express";
+import { z } from "@workspace/api-zod";
 import { requireDb } from "@workspace/db";
 import {
   INVESTOR_PREVIEW_COOKIE,
@@ -9,7 +10,7 @@ import {
   issueInvestorPreviewCookie,
   recordInvestorPreviewSession,
 } from "../lib/investor-preview";
-import { SESSION_COOKIE } from "../lib/session";
+import { readSession, sessionCookieSecure } from "../lib/session";
 
 const router: IRouter = Router();
 
@@ -17,9 +18,7 @@ function cookieOptions(maxAgeMs?: number) {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
-    secure:
-      process.env.NODE_ENV === "production" ||
-      process.env.VERCEL_ENV === "production",
+    secure: sessionCookieSecure(),
     path: "/",
     ...(maxAgeMs === undefined ? {} : { maxAge: maxAgeMs }),
   };
@@ -27,8 +26,15 @@ function cookieOptions(maxAgeMs?: number) {
 
 function previewCookie(request: { cookies?: Record<string, unknown> }) {
   const value = request.cookies?.[INVESTOR_PREVIEW_COOKIE];
-  return typeof value === "string" ? value : undefined;
+  return typeof value === "string" && value.length <= 256 ? value : undefined;
 }
+
+// Strict token schema (32-256 chars, no unknown fields). A schema
+// failure answers exactly like a wrong token — the generic 404 — so
+// validation never becomes an oracle.
+const investorTokenSchema = z
+  .object({ token: z.string().min(32).max(256) })
+  .strict();
 
 // Exchange the secret link token for a short-lived httpOnly cookie.
 // Generic refusal for every failure (unconfigured, wrong, expired, cap
@@ -36,7 +42,8 @@ function previewCookie(request: { cookies?: Record<string, unknown> }) {
 // (request logger records path only) and never stored.
 router.post("/preview/investor", async (request, response) => {
   const config = investorPreviewConfig();
-  const token = (request.body as { token?: unknown } | undefined)?.token;
+  const parsed = investorTokenSchema.safeParse(request.body);
+  const token = parsed.success ? parsed.data.token : undefined;
   if (!config || !investorPreviewTokenMatches(token, config)) {
     response.status(404).json({ error: "Not found" });
     return;
@@ -88,28 +95,31 @@ router.delete("/preview/investor", (_request, response) => {
  * server-side, whatever the frontend shows. Signed-in accounts are
  * unaffected; admin routes still require an ADMIN session as before.
  */
-export const investorPreviewReadOnlyGuard: RequestHandler = (
+export const investorPreviewReadOnlyGuard: RequestHandler = async (
   request,
   response,
   next,
 ) => {
   if (request.method === "GET" || request.method === "HEAD") return next();
   if (request.path.startsWith("/preview/investor")) return next();
-  const session = request.cookies?.[SESSION_COOKIE];
-  if (typeof session === "string" && session.length > 0) return next();
   if (
-    investorPreviewCookieValid(
-      previewCookie(request),
-      investorPreviewConfig(),
-    )
-  ) {
-    response.status(403).json({
-      error: "Investor preview is view-only",
-      code: "INVESTOR_PREVIEW_READ_ONLY",
-    });
-    return;
+    !investorPreviewCookieValid(previewCookie(request), investorPreviewConfig())
+  )
+    return next();
+  // A preview browser may write only with a genuinely valid signed-in
+  // session, verified server-side — the mere presence of a (possibly
+  // forged) session cookie must not bypass the read-only guard.
+  let authenticated = false;
+  try {
+    authenticated = (await readSession(request)) !== null;
+  } catch {
+    authenticated = false;
   }
-  next();
+  if (authenticated) return next();
+  response.status(403).json({
+    error: "Investor preview is view-only",
+    code: "INVESTOR_PREVIEW_READ_ONLY",
+  });
 };
 
 export default router;

@@ -1,3 +1,5 @@
+import { Play } from "lucide-react";
+
 export const STAGES = [
   { kicker: "Stage 1 — The existing building", text: "Every redevelopment journey starts with an existing reality." },
   { kicker: "Stage 2 — Understanding the potential", text: "Understanding what is possible." },
@@ -41,7 +43,7 @@ export function HeroCopy({ visible, onDiscover }: { visible: boolean; onDiscover
         </a>
         <button type="button" className="s0-cta-secondary" onClick={onDiscover}>
           <span className="s0-cta-play" aria-hidden="true">
-            ▶
+            <Play size={14} aria-hidden="true" />
           </span>
           Discover How It Works
         </button>

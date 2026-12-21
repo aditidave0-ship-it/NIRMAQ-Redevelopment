@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
@@ -6,8 +6,13 @@ import { ExperienceFooter, ExperienceHeader } from "./Header";
 import {
   EMPTY_SOCIETY_STEP1,
   sendSocietyStep1Enquiry,
-  validateSocietyStep1,
+  validateSocietyStep1Fields,
 } from "./feasibility-check";
+import {
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  type FieldErrors,
+} from "../lib/validation";
 import type { SocietyStep1Details } from "./feasibility-check";
 
 /**
@@ -17,7 +22,7 @@ import type { SocietyStep1Details } from "./feasibility-check";
  * building details, then contact details and consent, submitted
  * directly as an enquiry. No Step 2, no Step 3, no on-page
  * outlook. The enquiry goes through the existing pipeline
- * (frontend -> API -> PostgreSQL -> Admin) with honest errors —
+ * (delivered via Web3Forms to info@nirmaq.in) with honest errors —
  * never fake success. The detailed feasibility study, with real
  * numbers, is done privately by the NIRMAQ team; this page
  * promises no area, entitlement, figure or return.
@@ -27,6 +32,18 @@ export function FeasibilityCheckPage() {
   const [details, setDetails] =
     useState<SocietyStep1Details>(EMPTY_SOCIETY_STEP1);
   const [errors, setErrors] = useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`step1-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field] ? `step1-${field}-error` : undefined,
+  });
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [reference, setReference] = useState<string | null>(null);
@@ -38,12 +55,18 @@ export function FeasibilityCheckPage() {
     setDetails((current) => ({ ...current, [field]: value }));
   }
 
-  async function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const validationErrors = validateSocietyStep1(details);
-    setErrors(validationErrors);
+    if (submittingRef.current) return; // prevent double submit
+    const fields = validateSocietyStep1Fields(details);
+    setFieldErrors(fields);
+    setErrors(Object.values(fields));
     setSendError(null);
-    if (validationErrors.length > 0) return;
+    if (Object.keys(fields).length > 0) {
+      focusFirstFieldError(event.currentTarget, fields);
+      return;
+    }
+    submittingRef.current = true;
     setSending(true);
     try {
       setReference(await sendSocietyStep1Enquiry(details));
@@ -54,6 +77,7 @@ export function FeasibilityCheckPage() {
           : "Your enquiry could not be saved. Please try again later.",
       );
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
@@ -114,7 +138,7 @@ export function FeasibilityCheckPage() {
               </p>
             </div>
           ) : (
-            <form className="experience-tentative-card" onSubmit={handleSubmit}>
+            <form className="experience-tentative-card" onSubmit={handleSubmit} noValidate>
               <h2>Your building</h2>
               <div className="experience-form-row">
                 <label>
@@ -127,7 +151,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("plotAreaSqm", event.target.value)
                     }
-                  />
+                   name="plotAreaSqm" data-field="plotAreaSqm" {...invalid("plotAreaSqm")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("plotAreaSqm")}
                 </label>
               </div>
 
@@ -143,7 +167,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("totalMembers", event.target.value)
                     }
-                  />
+                   name="totalMembers" data-field="totalMembers" {...invalid("totalMembers")} required pattern="[0-9,]+" maxLength={12} />{fieldError("totalMembers")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -157,7 +181,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("residentialMembers", event.target.value)
                     }
-                  />
+                   name="residentialMembers" data-field="residentialMembers" {...invalid("residentialMembers")} required pattern="[0-9,]+" maxLength={12} />{fieldError("residentialMembers")}
                 </label>
                 <label>
                   Commercial members
@@ -169,7 +193,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("commercialMembers", event.target.value)
                     }
-                  />
+                   name="commercialMembers" data-field="commercialMembers" {...invalid("commercialMembers")} required pattern="[0-9,]+" maxLength={12} />{fieldError("commercialMembers")}
                 </label>
               </div>
 
@@ -185,7 +209,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("totalAreaSqm", event.target.value)
                     }
-                  />
+                   name="totalAreaSqm" data-field="totalAreaSqm" {...invalid("totalAreaSqm")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("totalAreaSqm")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -199,7 +223,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("residentialAreaSqm", event.target.value)
                     }
-                  />
+                   name="residentialAreaSqm" data-field="residentialAreaSqm" {...invalid("residentialAreaSqm")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("residentialAreaSqm")}
                 </label>
                 <label>
                   Commercial area (square metres)
@@ -211,7 +235,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("commercialAreaSqm", event.target.value)
                     }
-                  />
+                   name="commercialAreaSqm" data-field="commercialAreaSqm" {...invalid("commercialAreaSqm")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("commercialAreaSqm")}
                 </label>
               </div>
               <p className="experience-step-note">
@@ -230,7 +254,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("buildingAgeYears", event.target.value)
                     }
-                  />
+                   name="buildingAgeYears" data-field="buildingAgeYears" {...invalid("buildingAgeYears")} required pattern="[0-9,]+" maxLength={12} />{fieldError("buildingAgeYears")}
                 </label>
               </div>
 
@@ -246,7 +270,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("societyName", event.target.value)
                     }
-                  />
+                   name="societyName" data-field="societyName" {...invalid("societyName")} required minLength={2} maxLength={220} />{fieldError("societyName")}
                 </label>
                 <label>
                   Your name
@@ -258,7 +282,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("contactName", event.target.value)
                     }
-                  />
+                   name="contactName" data-field="contactName" {...invalid("contactName")} required minLength={2} maxLength={160} />{fieldError("contactName")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -272,7 +296,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("phone", event.target.value)
                     }
-                  />
+                   name="phone" data-field="phone" {...invalid("phone")} required minLength={10} maxLength={40} pattern={PHONE_PATTERN} />{fieldError("phone")}
                 </label>
                 <label>
                   Email
@@ -284,7 +308,7 @@ export function FeasibilityCheckPage() {
                     onChange={(event) =>
                       setText("email", event.target.value)
                     }
-                  />
+                   name="email" data-field="email" {...invalid("email")} required maxLength={320} />{fieldError("email")}
                 </label>
               </div>
 
@@ -295,6 +319,8 @@ export function FeasibilityCheckPage() {
                   Website
                   <input
                     type="text"
+                    name="website"
+                  maxLength={500}
                     tabIndex={-1}
                     autoComplete="off"
                     value={details.website}
@@ -315,10 +341,10 @@ export function FeasibilityCheckPage() {
                       consent: event.target.checked,
                     }))
                   }
-                />
+                 name="consent" data-field="consent" {...invalid("consent")} required />{fieldError("consent")}
                 <span>
                   I confirm I am 18 or older, and NIRMAQ may contact our
-                  society about this enquiry.{" "}
+                  society about this enquiry. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ&rsquo;s email inbox, which is the system of record for enquiries.{" "}
                   <Link href="/privacy">Read the Privacy Notice</Link>.
                 </span>
               </label>

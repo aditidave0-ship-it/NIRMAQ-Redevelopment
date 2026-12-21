@@ -1,7 +1,7 @@
 // Server-side common-password rejection (Video 4 gap, 20 Dec 2026).
 //
-// The length floor stays at 8 for now: raising it is an owner decision
-// (the first ADMIN is separately directed to 12+). What this adds is the
+// The length floor is 12 (raised 2026-12-21 with owner authorisation,
+// matching first-admin provisioning). What this adds is the
 // missing half — passwords that are long enough but trivially guessable
 // (common passwords, keyboard walks, sequences, repeats, and passwords
 // built from the account's own email/name/organisation) are refused at
@@ -19,26 +19,82 @@ export const PASSWORD_POLICY_MESSAGE =
   "Choose a less common password — avoid common passwords, keyboard patterns, sequences, repeats, and your name, email or organisation name. A longer passphrase is better.";
 
 const COMMON_PASSWORDS = new Set([
-  "password", "passw0rd", "password123", "123456", "12345678", "123456789",
-  "1234567890", "12345", "123123", "111111", "000000", "654321", "123321",
-  "qwerty", "qwerty123", "qwertyuiop", "asdfghjkl", "zxcvbnm", "1qaz2wsx",
-  "qazwsx", "abc123", "abcd1234", "letmein", "welcome", "welcome123",
-  "admin", "admin123", "administrator", "login", "user", "guest", "test",
-  "test1234", "changeme", "default", "secret", "sunshine", "iloveyou",
-  "princess", "football", "baseball", "dragon", "monkey", "shadow",
-  "master", "superman", "batman", "trustno1", "starwars", "whatever",
-  "freedom", "hello123", "world123", "computer", "internet", "samsung",
-  "google", "facebook", "instagram", "whatsapp", "india", "india123",
-  "mumbai", "delhi", "bharat", "hindustan", "cricket", "bollywood",
-  "nirmaq", "renova", "redevelopment", "society", "housing",
-]);
-
-const KEYBOARD_ROWS = [
+  "password",
+  "passw0rd",
+  "password123",
+  "123456",
+  "12345678",
+  "123456789",
   "1234567890",
+  "12345",
+  "123123",
+  "111111",
+  "000000",
+  "654321",
+  "123321",
+  "qwerty",
+  "qwerty123",
   "qwertyuiop",
   "asdfghjkl",
   "zxcvbnm",
-];
+  "1qaz2wsx",
+  "qazwsx",
+  "abc123",
+  "abcd1234",
+  "letmein",
+  "welcome",
+  "welcome123",
+  "admin",
+  "admin123",
+  "administrator",
+  "login",
+  "user",
+  "guest",
+  "test",
+  "test1234",
+  "changeme",
+  "default",
+  "secret",
+  "sunshine",
+  "iloveyou",
+  "princess",
+  "football",
+  "baseball",
+  "dragon",
+  "monkey",
+  "shadow",
+  "master",
+  "superman",
+  "batman",
+  "trustno1",
+  "starwars",
+  "whatever",
+  "freedom",
+  "hello123",
+  "world123",
+  "computer",
+  "internet",
+  "samsung",
+  "google",
+  "facebook",
+  "instagram",
+  "whatsapp",
+  "india",
+  "india123",
+  "mumbai",
+  "delhi",
+  "bharat",
+  "hindustan",
+  "cricket",
+  "bollywood",
+  "nirmaq",
+  "renova",
+  "redevelopment",
+  "society",
+  "housing",
+]);
+
+const KEYBOARD_ROWS = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
 
 function normalize(value: string): string {
   return value
@@ -99,6 +155,28 @@ export type PasswordContext = {
   organizationName?: string;
 };
 
+// Generic words that appear in names/organisations but carry no
+// account-specific guessability; without this, every fixture password
+// containing "test" (and any real password containing "society") is
+// refused for the wrong reason.
+const CONTEXT_STOPWORDS = new Set([
+  "test",
+  "only",
+  "society",
+  "housing",
+  "developer",
+  "professional",
+  "example",
+  "invalid",
+  "user",
+  "admin",
+  "account",
+  "cooperative",
+  "limited",
+  "private",
+  "company",
+]);
+
 function contextTokens(context?: PasswordContext): string[] {
   if (!context) return [];
   const raw = [
@@ -110,10 +188,12 @@ function contextTokens(context?: PasswordContext): string[] {
   for (const value of raw) {
     for (const part of value.toLowerCase().split(/[^a-z0-9]+/)) {
       const token = normalize(part);
-      if (token.length >= 4) tokens.add(token);
+      if (token.length >= 4 && !CONTEXT_STOPWORDS.has(token))
+        tokens.add(token);
     }
     const whole = normalize(value);
-    if (whole.length >= 4) tokens.add(whole);
+    if (whole.length >= 4 && !CONTEXT_STOPWORDS.has(whole))
+      tokens.add(whole);
   }
   return [...tokens];
 }

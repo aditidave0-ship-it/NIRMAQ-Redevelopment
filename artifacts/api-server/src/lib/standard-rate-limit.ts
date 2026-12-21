@@ -5,6 +5,8 @@ import {
   enforceAuthRateLimit,
   AUTH_RATE_LIMIT_POLICIES,
 } from "./auth-rate-limit";
+import { isValidCronSecret } from "./cron-secret";
+import { readSession } from "./session";
 
 // Prompt L, Task 1 — the standard (non-auth) tier.
 //
@@ -16,6 +18,16 @@ import {
 //   flood that rotates IPs. A limited request never reaches its handler,
 //   so it can never create a record, a job, an email, or a Blob object.
 //
+// Security audit 2026-12-21 (H4): the global bucket was a self-DoS —
+// an anonymous flood could exhaust it and lock out signed-in users and
+// cron. The global cap now applies only to anonymous traffic:
+// authenticated requests (valid session, verified server-side — a
+// forged cookie does not count) and requests carrying a valid cron
+// secret skip it. The per-IP bucket still applies to authenticated
+// traffic, and per-action limits are unchanged; cron-secret requests
+// are exempt from this tier entirely (their own secret guard and the
+// job they trigger bound them).
+//
 // The health probes (/healthz, /readyz) are mounted BEFORE this middleware
 // in routes/index.ts, so readiness still answers when the database is down.
 // Auth routes keep their own per-action limits; this tier sits on top of
@@ -23,14 +35,33 @@ import {
 // binds before them for legitimate use).
 export async function rateLimitStandardRequest(
   database: AppDb,
-  request: { ip?: string },
+  request: {
+    ip?: string;
+    cookies?: Record<string, unknown>;
+    get?(name: string): string | undefined;
+  },
 ): Promise<void> {
+  if (
+    request.get &&
+    isValidCronSecret({ get: (name) => request.get!(name) })
+  )
+    return;
   await enforceAuthRateLimit(
     database,
     "STANDARD_REQUEST",
     authRateLimitSubject(request.ip || "unknown", "*"),
     AUTH_RATE_LIMIT_POLICIES.STANDARD_REQUEST,
   );
+  // Only anonymous traffic charges the global bucket (H4). A session
+  // cookie that does not resolve to a live session is anonymous.
+  let authenticated = false;
+  try {
+    authenticated =
+      (await readSession(request as never)) !== null;
+  } catch {
+    authenticated = false;
+  }
+  if (authenticated) return;
   await enforceAuthRateLimit(
     database,
     "STANDARD_REQUEST_GLOBAL",
@@ -41,7 +72,7 @@ export async function rateLimitStandardRequest(
 
 export function standardRateLimit(
   request: Request,
-  _response: Response,
+  response: Response,
   next: NextFunction,
 ): void {
   let database: AppDb;
@@ -67,6 +98,21 @@ export function standardRateLimit(
   }
   rateLimitStandardRequest(database, request).then(
     () => next(),
-    (error: unknown) => next(error),
+    (error: unknown) => {
+      // Set Retry-After here as well as in the central error handler,
+      // so the header survives any error-handling composition.
+      const retryAfter = (error as { retryAfterSeconds?: unknown })
+        ?.retryAfterSeconds;
+      if (
+        (error as { status?: unknown })?.status === 429 &&
+        typeof retryAfter === "number" &&
+        Number.isFinite(retryAfter)
+      )
+        response.setHeader(
+          "Retry-After",
+          String(Math.min(86400, Math.max(1, Math.trunc(retryAfter)))),
+        );
+      next(error);
+    },
   );
 }

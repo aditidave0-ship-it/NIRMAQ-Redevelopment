@@ -19,7 +19,14 @@ import {
 import { consentEventForEnquiry } from "../lib/consent-policy";
 import { isPrivacySchemaUnavailable } from "../lib/privacy-policy";
 import { processEnquiryEmailJobs } from "../lib/enquiry-email-jobs";
-import { parseAdminListPagination } from "../lib/pagination";
+import {
+  parseAdminListPagination,
+  paginationLimit,
+  paginationOffset,
+  ADMIN_PAGE_LIMIT_MAX,
+} from "../lib/pagination";
+import { phoneSchema } from "../lib/validation";
+import { writeAuditLogBestEffort } from "../lib/audit";
 
 const router: IRouter = Router();
 export const enquirySchema = z.object({
@@ -31,7 +38,7 @@ export const enquirySchema = z.object({
     .email()
     .max(320)
     .transform((value) => value.toLowerCase()),
-  phone: z.string().trim().min(10).max(40),
+  phone: phoneSchema,
   city: z.string().trim().min(2).max(160),
   actorType: z.enum([
     "Housing Society",
@@ -58,7 +65,7 @@ export const enquirySchema = z.object({
       "FEASIBILITY_DETAILED",
     ])
     .default("WEBSITE"),
-});
+}).strict();
 
 const enquiryStatusSchema = z.enum(["NEW", "IN_REVIEW", "CONTACTED", "CLOSED"]);
 export const adminEnquiryQuerySchema = z.object({
@@ -90,15 +97,16 @@ export const adminEnquiryQuerySchema = z.object({
   // Video-22 checklist (paginate long lists): admin queue pages beyond the
   // newest 250 instead of silently truncating. Defaults preserve the old
   // response for existing clients.
-  limit: z.coerce.number().int().min(1).max(250).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
-});
+  limit: paginationLimit(ADMIN_PAGE_LIMIT_MAX),
+  offset: paginationOffset,
+}).strict();
 const adminEnquiryUpdateSchema = z
   .object({
     status: enquiryStatusSchema.optional(),
     assignedToUserId: z.string().uuid().nullable().optional(),
     note: z.string().trim().min(2).max(2000).optional(),
   })
+  .strict()
   .refine(
     (value) =>
       value.status !== undefined ||
@@ -219,10 +227,12 @@ router.post("/enquiries", async (request, response, next) => {
       ]);
       return { reference: enquiryReference, id: saved.id };
     });
-    if (!enquiryReference)
+    if (!enquiryReference) {
+      response.setHeader("Retry-After", "3600");
       return response
         .status(429)
         .json({ error: "Too many requests. Please try again later." });
+    }
     // Saving is authoritative; delivery failure never rolls back the enquiry.
     let jobs: Awaited<ReturnType<typeof processEnquiryEmailJobs>> = [];
     try {
@@ -262,7 +272,10 @@ router.get(
   async (request, response, next) => {
     try {
       const query = adminEnquiryQuerySchema.parse(request.query);
-      const pagination = parseAdminListPagination(query);
+      const pagination = parseAdminListPagination({
+        limit: query.limit,
+        offset: query.offset,
+      });
       const database = requireDb();
       const filters = [];
       if (query.status) filters.push(eq(enquiries.status, query.status));
@@ -441,6 +454,14 @@ router.get(
         .from(privacyConsentEvents)
         .where(eq(privacyConsentEvents.subjectId, enquiryId))
         .orderBy(desc(privacyConsentEvents.createdAt));
+      // Sensitive-read audit (best-effort): who looked at this
+      // enquiry's consent record.
+      await writeAuditLogBestEffort(database, {
+        actorUserId: request.auth!.userId,
+        action: "ADMIN_ENQUIRY_CONSENT_READ",
+        entityType: "ENQUIRY",
+        entityId: enquiryId,
+      });
       return response.json({
         enquiryId,
         consentEvents: events.map((event) => ({

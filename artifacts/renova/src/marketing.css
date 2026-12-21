@@ -1981,3 +1981,16 @@ html { scroll-behavior: smooth; }
   .public-page-highlights article,
   .working-project-grid article { transition: none; }
 }
+
+/* Inline per-field validation errors (registration enquiry form). */
+.working-field-error {
+  display: block;
+  color: #9b2430;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+}
+.working-form [aria-invalid="true"] {
+  border-color: #9b2430 !important;
+  outline: 1px solid #9b2430;
+}

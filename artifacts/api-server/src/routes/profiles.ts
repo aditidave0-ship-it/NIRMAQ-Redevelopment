@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { getDb, requireAuth, requireRole } from "../lib/session";
 import { writeAuditLog } from "../lib/audit";
+import { optionalPhoneSchema } from "../lib/validation";
 import {
   developerMarketplaceProfile,
   pmcMarketplaceProfile,
@@ -45,97 +46,117 @@ const stringList = z
   .default([]);
 const portfolioSchema = z
   .array(
-    z.object({
-      title: z.string().trim().min(2).max(220),
-      location: optionalText(180),
-      description: optionalText(2000),
-      completionYear: z
-        .number()
-        .int()
-        .min(1900)
-        .max(2200)
-        .nullable()
-        .optional(),
-      projectType: optionalText(160),
-    }),
+    z
+      .object({
+        title: z.string().trim().min(2).max(220),
+        location: optionalText(180),
+        description: optionalText(2000),
+        completionYear: z
+          .number()
+          .int()
+          .min(1900)
+          .max(2200)
+          .nullable()
+          .optional(),
+        projectType: optionalText(160),
+      })
+      .strict(),
   )
   .max(30)
   .default([]);
 const credentialSchema = z
   .array(
-    z.object({
-      name: z.string().trim().min(2).max(220),
-      issuer: optionalText(220),
-      reference: optionalText(220),
-      isPublic: z.boolean().default(false),
-    }),
+    z
+      .object({
+        name: z.string().trim().min(2).max(220),
+        issuer: optionalText(220),
+        reference: optionalText(220),
+        isPublic: z.boolean().default(false),
+      })
+      .strict(),
   )
   .max(30)
   .default([]);
 const commonSchema = z.object({
   organizationName: z.string().trim().min(2).max(220),
   location: optionalText(160),
-  marketplaceVisible: z.boolean().default(true),
+  // M17: no default — omission preserves the stored value on update
+  // and defaults to hidden for a brand-new profile (see PUT handler).
+  marketplaceVisible: z.boolean().optional(),
 });
-const societySchema = commonSchema.extend({
-  address: optionalText(1000),
-  city: z.string().trim().min(2).max(120).default("Mumbai"),
-  contactName: optionalText(160),
-  contactEmail: z.string().trim().email().max(320).nullable().optional(),
-  contactPhone: optionalText(40),
-  numberBuildings: z.number().int().positive().max(1000).nullable().optional(),
-  numberWings: z.number().int().positive().max(5000).nullable().optional(),
-  unitCount: z.number().int().positive().max(100000).nullable().optional(),
-  memberCount: z.number().int().positive().max(100000).nullable().optional(),
-  buildingAge: z.number().int().nonnegative().max(300).nullable().optional(),
-  propertyType: optionalText(120),
-  landArea: optionalText(120),
-  redevelopmentStatus: optionalText(120),
-  description: optionalText(5000),
-});
-const developerSchema = commonSchema.extend({
-  logoUrl: httpsUrl(1000),
-  description: optionalText(5000),
-  website: httpsUrl(500),
-  publicEmail: z.string().trim().email().max(320).nullable().optional(),
-  publicPhone: optionalText(40),
-  officeLocation: optionalText(220),
-  areasServed: stringList,
-  specializations: stringList,
-  teamInformation: optionalText(5000),
-  portfolio: portfolioSchema,
-  credentials: credentialSchema,
-});
-const pmcSchema = commonSchema.extend({
-  logoUrl: httpsUrl(1000),
-  description: optionalText(5000),
-  website: httpsUrl(500),
-  publicEmail: z.string().trim().email().max(320).nullable().optional(),
-  publicPhone: optionalText(40),
-  officeLocation: optionalText(220),
-  locationsServed: stringList,
-  services: stringList,
-  specializations: stringList,
-  teamInformation: optionalText(5000),
-  portfolio: portfolioSchema,
-  credentials: credentialSchema,
-});
-const professionalSchema = commonSchema.extend({
-  marketplaceVisible: z.boolean().default(false),
-  specialization: z.enum([
-    "ADVOCATE_LEGAL",
-    "ARCHITECT",
-    "STRUCTURAL_CONSULTANT",
-    "VALUATION_FINANCE",
-    "OTHER",
-  ]),
-  description: optionalText(5000),
-  publicEmail: z.string().trim().email().max(320).nullable().optional(),
-  publicPhone: optionalText(40),
-  website: httpsUrl(500),
-  services: stringList,
-  credentials: credentialSchema,
-});
+const societySchema = commonSchema
+  .extend({
+    address: optionalText(1000),
+    city: z.string().trim().min(2).max(120).default("Mumbai"),
+    contactName: optionalText(160),
+    contactEmail: z.string().trim().email().max(320).nullable().optional(),
+    contactPhone: optionalPhoneSchema,
+    numberBuildings: z
+      .number()
+      .int()
+      .positive()
+      .max(1000)
+      .nullable()
+      .optional(),
+    numberWings: z.number().int().positive().max(5000).nullable().optional(),
+    unitCount: z.number().int().positive().max(100000).nullable().optional(),
+    memberCount: z.number().int().positive().max(100000).nullable().optional(),
+    buildingAge: z.number().int().nonnegative().max(300).nullable().optional(),
+    propertyType: optionalText(120),
+    landArea: optionalText(120),
+    redevelopmentStatus: optionalText(120),
+    description: optionalText(5000),
+  })
+  .strict();
+const developerSchema = commonSchema
+  .extend({
+    logoUrl: httpsUrl(1000),
+    description: optionalText(5000),
+    website: httpsUrl(500),
+    publicEmail: z.string().trim().email().max(320).nullable().optional(),
+    publicPhone: optionalPhoneSchema,
+    officeLocation: optionalText(220),
+    areasServed: stringList,
+    specializations: stringList,
+    teamInformation: optionalText(5000),
+    portfolio: portfolioSchema,
+    credentials: credentialSchema,
+  })
+  .strict();
+const pmcSchema = commonSchema
+  .extend({
+    logoUrl: httpsUrl(1000),
+    description: optionalText(5000),
+    website: httpsUrl(500),
+    publicEmail: z.string().trim().email().max(320).nullable().optional(),
+    publicPhone: optionalPhoneSchema,
+    officeLocation: optionalText(220),
+    locationsServed: stringList,
+    services: stringList,
+    specializations: stringList,
+    teamInformation: optionalText(5000),
+    portfolio: portfolioSchema,
+    credentials: credentialSchema,
+  })
+  .strict();
+const professionalSchema = commonSchema
+  .extend({
+    marketplaceVisible: z.boolean().optional(),
+    specialization: z.enum([
+      "ADVOCATE_LEGAL",
+      "ARCHITECT",
+      "STRUCTURAL_CONSULTANT",
+      "VALUATION_FINANCE",
+      "OTHER",
+    ]),
+    description: optionalText(5000),
+    publicEmail: z.string().trim().email().max(320).nullable().optional(),
+    publicPhone: optionalPhoneSchema,
+    website: httpsUrl(500),
+    services: stringList,
+    credentials: credentialSchema,
+  })
+  .strict();
 
 async function readOwnerProfile(organizationId: string, role: string) {
   const database = getDb();
@@ -201,7 +222,7 @@ async function readOwnerProfile(organizationId: string, role: string) {
           specializations: profile.specializations ?? [],
           portfolio: profile.portfolio ?? [],
           credentials: profile.credentials ?? [],
-          marketplaceVisible: profile.marketplaceVisible ?? true,
+          marketplaceVisible: profile.marketplaceVisible ?? false,
         }
       : null;
   }
@@ -238,7 +259,7 @@ async function readOwnerProfile(organizationId: string, role: string) {
           specializations: profile.specializations ?? [],
           portfolio: profile.portfolio ?? [],
           credentials: profile.credentials ?? [],
-          marketplaceVisible: profile.marketplaceVisible ?? true,
+          marketplaceVisible: profile.marketplaceVisible ?? false,
         }
       : null;
   }
@@ -376,7 +397,9 @@ router.put(
               landArea: value.landArea ?? null,
               redevelopmentStatus: value.redevelopmentStatus ?? null,
               description: value.description ?? null,
-              marketplaceVisible: value.marketplaceVisible,
+              ...(value.marketplaceVisible !== undefined
+                ? { marketplaceVisible: value.marketplaceVisible }
+                : {}),
               updatedAt: new Date(),
             })
             .where(eq(societies.organizationId, organizationId));
@@ -397,7 +420,7 @@ router.put(
               teamInformation: value.teamInformation ?? null,
               portfolio: value.portfolio,
               credentials: value.credentials,
-              marketplaceVisible: value.marketplaceVisible,
+              marketplaceVisible: value.marketplaceVisible ?? false,
             })
             .onConflictDoUpdate({
               target: developerProfiles.organizationId,
@@ -413,7 +436,9 @@ router.put(
                 teamInformation: value.teamInformation ?? null,
                 portfolio: value.portfolio,
                 credentials: value.credentials,
-                marketplaceVisible: value.marketplaceVisible,
+                ...(value.marketplaceVisible !== undefined
+                  ? { marketplaceVisible: value.marketplaceVisible }
+                  : {}),
                 updatedAt: new Date(),
               },
             });
@@ -435,7 +460,7 @@ router.put(
               teamInformation: value.teamInformation ?? null,
               portfolio: value.portfolio,
               credentials: value.credentials,
-              marketplaceVisible: value.marketplaceVisible,
+              marketplaceVisible: value.marketplaceVisible ?? false,
             })
             .onConflictDoUpdate({
               target: pmcProfiles.organizationId,
@@ -452,7 +477,9 @@ router.put(
                 teamInformation: value.teamInformation ?? null,
                 portfolio: value.portfolio,
                 credentials: value.credentials,
-                marketplaceVisible: value.marketplaceVisible,
+                ...(value.marketplaceVisible !== undefined
+                  ? { marketplaceVisible: value.marketplaceVisible }
+                  : {}),
                 updatedAt: new Date(),
               },
             });
@@ -469,7 +496,7 @@ router.put(
               website: value.website ?? null,
               services: value.services,
               credentials: value.credentials,
-              marketplaceVisible: value.marketplaceVisible,
+              marketplaceVisible: value.marketplaceVisible ?? false,
             })
             .onConflictDoUpdate({
               target: professionalProfiles.organizationId,
@@ -481,7 +508,9 @@ router.put(
                 website: value.website ?? null,
                 services: value.services,
                 credentials: value.credentials,
-                marketplaceVisible: value.marketplaceVisible,
+                ...(value.marketplaceVisible !== undefined
+                  ? { marketplaceVisible: value.marketplaceVisible }
+                  : {}),
                 updatedAt: new Date(),
               },
             });
