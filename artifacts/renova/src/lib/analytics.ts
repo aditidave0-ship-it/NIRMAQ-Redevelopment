@@ -16,7 +16,10 @@
  * (ledger row for signed-in visitors, server record keyed by the browser
  * visitor id for anonymous ones) — and the banner / privacy page fetch
  * the server choice on load and adopt it, so a withdrawal survives the
- * visitor clearing localStorage. Withdrawing (choice "denied") never
+ * visitor clearing localStorage. The visitor id itself is NOT created
+ * pre-consent: it is minted only when a choice is recorded, or reused
+ * if one already exists — a first-time visitor who has not chosen gets
+ * no identifier and no consent-record request. Withdrawing (choice "denied") never
  * loads the tag; a tag already loaded in this page load is not unloaded
  * by withdrawing, but no further page load will load it again. The CSP
  * (H3-2, vercel.json) allows the tag hosts ONLY because this withdrawal
@@ -43,12 +46,22 @@ export function getAnalyticsConsent(): AnalyticsConsent | null {
  * The browser visitor id: a random UUID kept in localStorage, used ONLY
  * to key the server-side analytics-consent record for anonymous visitors.
  * It identifies a browser, not a person — no email or account is attached
- * to it server-side.
+ * to it server-side. It is created only after a consent choice (see
+ * recordAnalyticsConsent); peeking never creates one.
  */
-export function getAnalyticsVisitorId(): string {
+export function getExistingAnalyticsVisitorId(): string | null {
   try {
     const existing = window.localStorage.getItem(ANALYTICS_VISITOR_KEY);
-    if (existing) return existing;
+    return existing && /^[A-Za-z0-9-]{8,128}$/.test(existing) ? existing : null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureAnalyticsVisitorId(): string {
+  const existing = getExistingAnalyticsVisitorId();
+  if (existing) return existing;
+  try {
     const id =
       typeof window.crypto?.randomUUID === "function"
         ? window.crypto.randomUUID()
@@ -58,6 +71,16 @@ export function getAnalyticsVisitorId(): string {
   } catch {
     return "unknown-visitor";
   }
+}
+
+/**
+ * The visitor id if one already exists or a choice has been made;
+ * null pre-consent, so callers cannot mint an identifier by accident.
+ */
+export function getAnalyticsVisitorId(): string | null {
+  const existing = getExistingAnalyticsVisitorId();
+  if (existing) return existing;
+  return getAnalyticsConsent() !== null ? ensureAnalyticsVisitorId() : null;
 }
 
 /** Record the choice server-side (best-effort — the local gate below applies immediately regardless). */
@@ -70,7 +93,8 @@ export async function recordAnalyticsConsent(
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        visitorId: getAnalyticsVisitorId(),
+        // Recording a choice is the moment the id may be created.
+        visitorId: ensureAnalyticsVisitorId(),
         choice: value,
       }),
     });
@@ -84,9 +108,13 @@ export async function recordAnalyticsConsent(
 
 /** The visitor's server-side choice, or null if none is recorded. */
 export async function fetchServerAnalyticsConsent(): Promise<AnalyticsConsent | null> {
+  // Pre-consent there is no visitor id and nothing to look up: do not
+  // create an identifier (or a server record) just to ask.
+  const visitorId = getAnalyticsVisitorId();
+  if (!visitorId) return null;
   try {
     const response = await fetch(
-      `/api/privacy/consent/analytics?visitorId=${encodeURIComponent(getAnalyticsVisitorId())}`,
+      `/api/privacy/consent/analytics?visitorId=${encodeURIComponent(visitorId)}`,
       { method: "GET", credentials: "same-origin" },
     );
     if (!response.ok) return null;
@@ -137,9 +165,11 @@ export function initAnalytics(): boolean {
   if (typeof window === "undefined") return false;
   if (getAnalyticsConsent() !== "granted") return false;
 
-  const measurementId = import.meta.env.VITE_GA4_MEASUREMENT_ID as
-    | string
-    | undefined;
+  const measurementId = (
+    typeof import.meta.env === "object"
+      ? import.meta.env.VITE_GA4_MEASUREMENT_ID
+      : undefined
+  ) as string | undefined;
   if (!measurementId || !/^G-[A-Z0-9]{4,}$/.test(measurementId)) return false;
 
   window.dataLayer = window.dataLayer ?? [];

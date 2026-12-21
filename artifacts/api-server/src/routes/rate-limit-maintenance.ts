@@ -1,6 +1,7 @@
-import { timingSafeEqual } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { getDb, requireAuth, requireRole } from "../lib/session";
+import { writeAuditLogBestEffort } from "../lib/audit";
+import { parseEmptyBody } from "../lib/validation";
 import {
   pruneExpiredAuthRows,
   pruneExpiredRateLimitBuckets,
@@ -26,44 +27,35 @@ import {
 // runs and runs the same three prunes.
 const router: IRouter = Router();
 
-// The cron secret: RENOVA_CRON_SECRET (set in the api-server Vercel
-// project by the owner — see the runbook) or CRON_SECRET (the value Vercel
-// auto-provisions for projects with crons and sends as the Bearer token on
-// cron invocations). Either value is accepted, so the owner sets one
-// value in one place and the cron sends it. If neither is configured the
-// endpoint refuses outright — fail closed, never an open prune.
-export function isValidCronSecret(
-  request: {
-    get(name: string): string | undefined;
-  },
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  const expected =
-    env.RENOVA_CRON_SECRET?.trim() || env.CRON_SECRET?.trim() || "";
-  if (!expected) return false;
-  const headerSecret = request.get("x-renova-cron-secret")?.trim();
-  const authorization = request.get("authorization")?.trim();
-  const bearer =
-    authorization?.toLowerCase().startsWith("bearer ") ?
-      authorization.slice("bearer ".length).trim()
-    : undefined;
-  const provided = headerSecret || bearer;
-  if (!provided) return false;
-  const left = Buffer.from(expected);
-  const right = Buffer.from(provided);
-  return left.length === right.length && timingSafeEqual(left, right);
-}
+// The cron-secret guard lives in lib/cron-secret.ts (shared with the
+// standard rate limiter's cron exemption); re-exported here for the
+// existing importers/tests.
+export { isValidCronSecret } from "../lib/cron-secret";
+import { isValidCronSecret } from "../lib/cron-secret";
 
-async function runAllPrunes() {
+async function runAllPrunes(actorUserId: string | null) {
   const database = getDb();
   const rateLimits = await pruneExpiredRateLimitBuckets(database);
   const authRows = await pruneExpiredAuthRows(database);
   const accounts = await pruneUnverifiedAccounts(database);
-  return {
+  const counts = {
     deletedRateLimitBuckets: rateLimits.deleted,
     deletedExpiredSessions: authRows.deletedSessions,
     deletedExpiredTokens: authRows.deletedTokens,
     deletedUnverifiedAccounts: accounts.deleted,
+  };
+  // Audit the prune with its counts (best-effort): deletions of
+  // accounts/sessions must leave a record of who/what ran them and
+  // how much was removed. Counts only, never row contents.
+  await writeAuditLogBestEffort(database, {
+    actorUserId,
+    action: "RATE_LIMIT_PRUNE",
+    entityType: "AUTH_RATE_LIMIT",
+    entityId: null,
+    metadata: counts,
+  });
+  return {
+    ...counts,
     notice:
       "Deleted expired rate-limit buckets, expired auth sessions/tokens, and unverified accounts older than 72h only; live rows are never deleted.",
   };
@@ -73,9 +65,10 @@ router.post(
   "/admin/rate-limits/prune",
   requireAuth(),
   requireRole("ADMIN"),
-  async (_req, res, next) => {
+  async (req, res, next) => {
     try {
-      return res.json(await runAllPrunes());
+      parseEmptyBody(req.body);
+      return res.json(await runAllPrunes(req.auth!.userId));
     } catch (e) {
       return next(e);
     }
@@ -100,7 +93,7 @@ router.get("/admin/rate-limits/prune-cron", async (request, res, next) => {
         error: "Scheduled prune is not configured",
         code: "CRON_SECRET_UNAVAILABLE",
       });
-    return res.json(await runAllPrunes());
+    return res.json(await runAllPrunes(null));
   } catch (e) {
     return next(e);
   }

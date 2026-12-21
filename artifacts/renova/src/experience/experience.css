@@ -1960,3 +1960,16 @@
     grid-column: auto;
   }
 }
+
+/* Inline per-field validation errors (enquiry forms). */
+.experience-field-error {
+  display: block;
+  color: #9b2430;
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+}
+.renova-experience [aria-invalid="true"] {
+  border-color: #9b2430 !important;
+  outline: 1px solid #9b2430;
+}

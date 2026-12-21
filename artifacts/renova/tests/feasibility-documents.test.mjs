@@ -163,7 +163,20 @@ test("isItemGiven: carpet areas count by rows with a real area, and the total ad
 test("isMapsLink recognises Google Maps links and rejects other links", () => {
   assert.equal(isMapsLink("https://maps.app.goo.gl/example"), true);
   assert.equal(isMapsLink("https://www.google.com/maps/place/X"), true);
-  assert.equal(isMapsLink("https://maps.google.co.in/@19,72"), true);
+  assert.equal(isMapsLink("https://maps.google.com/?q=Mumbai"), true);
+  assert.equal(isMapsLink("https://www.google.co.in/maps/place/X"), true);
+  assert.equal(isMapsLink("https://google.co.in/maps"), true);
+  assert.equal(isMapsLink("https://goo.gl/maps/example"), true);
+  // Exact-host allowlist: lookalikes, non-Maps Google paths, http,
+  // credential spoofing and substring tricks are all rejected.
+  assert.equal(isMapsLink("https://maps.google.co.in/@19,72"), false);
+  assert.equal(isMapsLink("https://www.google.com/search?q=maps"), false);
+  assert.equal(isMapsLink("https://google.com/maps/place/X"), false);
+  assert.equal(isMapsLink("https://www.google.com.evil.example/maps"), false);
+  assert.equal(isMapsLink("https://evil.example/maps?google.com"), false);
+  assert.equal(isMapsLink("https://www.google.com@evil.example/maps"), false);
+  assert.equal(isMapsLink("http://maps.app.goo.gl/example"), false);
+  assert.equal(isMapsLink("javascript:alert(1)//maps"), false);
   assert.equal(isMapsLink("https://example.com/plot"), false);
   assert.equal(isMapsLink(""), false);
 });

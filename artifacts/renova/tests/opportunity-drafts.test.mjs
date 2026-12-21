@@ -14,7 +14,7 @@ test('required details reject empty, fractional or invalid values but optional f
 });
 test('saved drafts survive reload, edits replace the same record, delete preserves other drafts', () => {
   const store = storage();
-  const draft = { id: 'one', brief: valid, updatedAt: '2026-09-28T10:00:00Z' };
+  const draft = { id: 'one', brief: valid, updatedAt: new Date().toISOString() };
   saveDraft(store, draft);
   saveDraft(store, { ...draft, id: 'two' });
   saveDraft(store, { ...draft, brief: { ...valid, homes: '50' } });
@@ -26,11 +26,11 @@ test('saved drafts survive reload, edits replace the same record, delete preserv
 test('unreadable storage is never overwritten and quota failures propagate', () => {
   const store = storage();
   store.setItem(DRAFT_KEY, '{bad');
-  assert.throws(() => saveDraft(store, { id: 'one', brief: valid, updatedAt: '2026-09-28T10:00:00Z' }));
+  assert.throws(() => saveDraft(store, { id: 'one', brief: valid, updatedAt: new Date().toISOString() }));
   assert.equal(store.getItem(DRAFT_KEY), '{bad');
   store.setItem(DRAFT_KEY, JSON.stringify({ version: 1, drafts: [{ id: 'x', brief: {}, updatedAt: 'bad' }] }));
   assert.throws(() => readDrafts(store));
-  assert.throws(() => saveDraft({ getItem: () => null, setItem: () => { throw Error('quota'); } }, { id: 'one', brief: valid, updatedAt: '2026-09-28T10:00:00Z' }));
+  assert.throws(() => saveDraft({ getItem: () => null, setItem: () => { throw Error('quota'); } }, { id: 'one', brief: valid, updatedAt: new Date().toISOString() }));
 });
 test('export preserves supplied facts, marks missing fields and cannot imply publication', () => {
   const text = briefText(valid);
@@ -38,4 +38,14 @@ test('export preserves supplied facts, marks missing fields and cannot imply pub
   assert.ok(text.includes('Number of homes: 42'));
   assert.ok(text.includes('Approximate plot area (sq m): Information not yet provided'));
   assert.ok(text.includes('Professionals required: PMC'));
+});
+
+test('drafts older than 30 days expire; fresh drafts survive', () => {
+  const store = storage();
+  const now = Date.parse('2026-12-21T00:00:00Z');
+  store.setItem(DRAFT_KEY, JSON.stringify({ version: 1, drafts: [
+    { id: 'fresh', brief: valid, updatedAt: new Date(now - 29 * 86400000).toISOString() },
+    { id: 'stale', brief: valid, updatedAt: new Date(now - 31 * 86400000).toISOString() },
+  ] }));
+  assert.deepEqual(readDrafts(store, now).map((d) => d.id), ['fresh']);
 });

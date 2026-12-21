@@ -21,6 +21,13 @@ import type {
   TentativeFeasibilityResult,
 } from "./tentative-feasibility.ts";
 import type { RequirementEnquiryDetails } from "./requirement-enquiry.ts";
+import {
+  parseNumericInput,
+  validateEnquiryFields,
+  validateNumericField,
+  validateTextField,
+  type FieldErrors,
+} from "../lib/validation.ts";
 
 export const SQM_TO_SQFT = 10.764;
 
@@ -102,6 +109,8 @@ export type IntakeFormValues = {
   contactPhone: string;
   contactEmail: string;
   consent: boolean;
+  /** Honeypot — hidden from people, filled only by bots. */
+  website: string;
 };
 
 export const EMPTY_INTAKE_FORM: IntakeFormValues = {
@@ -131,16 +140,17 @@ export const EMPTY_INTAKE_FORM: IntakeFormValues = {
   contactPhone: "",
   contactEmail: "",
   consent: false,
+  website: "",
 };
 
 function parsePositive(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, ""));
-  return Number.isFinite(num) && num > 0 ? num : null;
+  const num = parseNumericInput(value);
+  return num !== null && num > 0 ? num : null;
 }
 
 function parseNonNegative(value: string): number | null {
-  const num = Number.parseFloat(value.replace(/,/g, ""));
-  return Number.isFinite(num) && num >= 0 ? num : null;
+  const num = parseNumericInput(value);
+  return num !== null && num >= 0 ? num : null;
 }
 
 export function intakePlotAreaSqft(values: IntakeFormValues): number | null {
@@ -151,32 +161,93 @@ export function intakePlotAreaSqft(values: IntakeFormValues): number | null {
     : Math.round(area);
 }
 
+/**
+ * Per-field validation errors (inline display + focus-first-error).
+ * Every field is capped/range-checked; contact fields use the shared
+ * enquiry validation (name/organisation caps, email format, Indian/
+ * international phone, consent) before anything reaches Web3Forms.
+ */
+export function validateIntakeFormFields(
+  values: IntakeFormValues,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  const check = (field: string, error: string | null) => {
+    if (error) errors[field] = error;
+  };
+  const contact = validateEnquiryFields({
+    name: values.contactName,
+    organizationName: values.societyName,
+    email: values.contactEmail,
+    phone: values.contactPhone,
+    consent: values.consent,
+  });
+  if (contact.name) errors.contactName = contact.name.replace("your name", "a committee contact name");
+  if (contact.organizationName)
+    errors.societyName = contact.organizationName.replace(
+      "your organization",
+      "the name of your housing society",
+    );
+  if (contact.email) errors.contactEmail = contact.email;
+  if (contact.phone) errors.contactPhone = contact.phone;
+  if (contact.consent) errors.consent = contact.consent;
+  check("registrationNumber", validateTextField(values.registrationNumber, { label: "registration number", max: 120 }));
+  check("wardCts", validateTextField(values.wardCts, { label: "ward / CTS details", max: 220 }));
+  check("address", validateTextField(values.address, { label: "site address", max: 500 }));
+  check("structureType", validateTextField(values.structureType, { label: "structure type", max: 160 }));
+  check("contactRole", validateTextField(values.contactRole, { label: "role in the society", max: 120 }));
+  if (values.landOwnership !== "" && !(values.landOwnership in LAND_OWNERSHIP_LABELS))
+    errors.landOwnership = "Please choose a land ownership type.";
+  if (values.roadWidth !== "" && !(values.roadWidth in ROAD_WIDTH_LABELS))
+    errors.roadWidth = "Please choose a road width.";
+  if (values.roadReservation !== "" && !(values.roadReservation in ROAD_RESERVATION_LABELS))
+    errors.roadReservation = "Please choose a road reservation answer.";
+  if (values.parking !== "" && !(values.parking in PARKING_LABELS))
+    errors.parking = "Please choose a parking requirement.";
+  if (values.plotUnit !== "sqm" && values.plotUnit !== "sqft")
+    errors.plotUnit = "Please choose an area unit.";
+  if (values.extraAreaPct !== "" && !EXTRA_AREA_OPTIONS.includes(values.extraAreaPct as (typeof EXTRA_AREA_OPTIONS)[number]))
+    errors.extraAreaPct = "Please choose an expected extra area.";
+  const documentIds = new Set(DOCUMENT_OPTIONS.map((doc) => doc.id));
+  if (!Array.isArray(values.documents) || values.documents.some((id) => !documentIds.has(id as never)))
+    errors.documents = "Please tick only the documents listed.";
+  check("plotArea", validateNumericField(values.plotArea, {
+    label: "the total plot area as a number", min: 0.01, max: 100_000_000, required: true,
+  }));
+  check("residentialFlats", validateNumericField(values.residentialFlats, {
+    label: "the total number of residential flats", min: 1, max: 100_000, integer: true, required: true,
+  }));
+  check("commercialUnits", validateNumericField(values.commercialUnits, {
+    label: "the number of commercial shops / offices (0 if none)", min: 0, max: 100_000, integer: true,
+  }));
+  check("buildingAge", validateNumericField(values.buildingAge, {
+    label: "the building age in years", min: 0, max: 300, integer: true, required: true,
+  }));
+  check("totalCarpet", validateNumericField(values.totalCarpet, {
+    label: "the total carpet area of all flats", min: 0.01, max: 100_000_000,
+  }));
+  check("avgCarpet", validateNumericField(values.avgCarpet, {
+    label: "the average flat carpet area", min: 0.01, max: 1_000_000,
+  }));
+  if (
+    !errors.totalCarpet && !errors.avgCarpet &&
+    values.totalCarpet.trim() === "" && values.avgCarpet.trim() === ""
+  )
+    errors.totalCarpet =
+      "Please enter either the total carpet area of all flats or the average flat carpet area — the team needs one of them for the first indication.";
+  for (const [field, label] of [
+    ["corpusPerSqft", "the expected hardship corpus per sq. ft."],
+    ["rentPerSqft", "the current local rent per sq. ft."],
+    ["sellingPrice", "the expected selling price per sq. ft."],
+  ] as const)
+    check(field, validateNumericField(values[field], {
+      label, min: 0, max: 10_000_000,
+    }));
+  return errors;
+}
+
 /** Validation errors for the form, in plain language. Empty means valid. */
 export function validateIntakeForm(values: IntakeFormValues): string[] {
-  const errors: string[] = [];
-  if (!values.societyName.trim())
-    errors.push("Please enter the name of your housing society.");
-  if (intakePlotAreaSqft(values) === null)
-    errors.push("Please enter the total plot area as a number.");
-  if (parsePositive(values.residentialFlats) === null)
-    errors.push("Please enter the total number of residential flats.");
-  if (parsePositive(values.buildingAge) === null)
-    errors.push("Please enter the building age in years.");
-  if (values.totalCarpet.trim() === "" && values.avgCarpet.trim() === "")
-    errors.push(
-      "Please enter either the total carpet area of all flats or the average flat carpet area — the team needs one of them for the first indication.",
-    );
-  if (!values.contactName.trim())
-    errors.push("Please enter a committee contact name.");
-  if (!values.contactPhone.trim())
-    errors.push("Please enter a contact phone number.");
-  if (!values.contactEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.contactEmail.trim()))
-    errors.push("Please enter a valid contact email address.");
-  if (!values.consent)
-    errors.push(
-      "Please tick the consent box so NIRMAQ may contact your society about this enquiry.",
-    );
-  return errors;
+  return Object.values(validateIntakeFormFields(values));
 }
 
 function orNotProvided(value: string): string {
@@ -211,6 +282,7 @@ export function buildIntakeEnquiryDetails(
   briefLines.push(
     `Municipal ward & village / CTS No.: ${orNotProvided(values.wardCts)}`,
   );
+  briefLines.push(`Site address: ${orNotProvided(values.address)}`);
   if (plotSqft !== null) {
     const entered =
       values.plotUnit === "sqm"
@@ -277,9 +349,9 @@ export function buildIntakeEnquiryDetails(
 
   return {
     societyName: values.societyName.trim(),
-    location: [values.address.trim(), values.wardCts.trim()]
-      .filter((part) => part !== "")
-      .join(" · "),
+    // City field for the enquiry envelope; the full address travels
+    // in the brief above (an address can exceed the 160-char city cap).
+    location: "Mumbai",
     societyType: "Co-operative Housing Society",
     memberCount: flats ?? 0,
     buildingAge: age ?? 0,
@@ -300,6 +372,7 @@ export function buildIntakeEnquiryDetails(
     phone: values.contactPhone.trim(),
     email: values.contactEmail.trim(),
     consent: values.consent,
+    website: values.website,
   };
 }
 

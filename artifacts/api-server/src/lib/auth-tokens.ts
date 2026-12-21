@@ -12,19 +12,12 @@ const TOKEN_LIFETIME_MS: Record<AuthTokenPurpose, number> = {
   PASSWORD_RESET: 60 * 60 * 1000,
 };
 
-// Prompt J Run 4 follow-up (N2): this cap no longer kills the live
-// code. Five wrong guesses used to make the token unusable, so anyone
-// who knew only a victim's email could burn the code in their inbox —
-// and the per-IP verify budget (100/10 min) let one IP burn 20 victims
-// per 10 minutes. Guessing is now bounded ONLY by the rate limiters
-// (VERIFY_EMAIL: 10 failures / 10 min per account, charged after a wrong
-// code in routes/auth.ts, plus 100 / 10 min per IP up front) — the live
-// code itself survives until expiry or success, and a resend re-sends
-// it. The counter is still incremented on every wrong guess (for audit
-// and for the failure bucket's visibility); it simply no longer gates
-// usability. Keep the constant: it names the scale the counter was
-// designed around, and the integration suite pins the new behaviour
-// against it.
+// Security audit 2026-12-21 (H1): per-token attempt cap. After this many
+// wrong guesses the code is invalidated; the owner recovers via the
+// rate-limited resend path, which rotates a fresh code (the capped row
+// is no longer usable, so resendVerificationOtp does not re-send it).
+// This bounds guessing per issued code regardless of source IP, on top
+// of the per-account / per-IP VERIFY_EMAIL buckets.
 export const EMAIL_OTP_MAX_ATTEMPTS = 5;
 
 function otpSecret(): string {
@@ -70,9 +63,9 @@ export function hashEmailOtp(
 //
 // Security: the derivation needs the server secret (32+ chars, never stored
 // in the database), so knowing a user id and an expiry reveals nothing.
-// Guessing is still bounded by the per-token attempt cap (5) and the
-// per-account failure bucket (10/10 min, counted only on failed OTP
-// checks). The code space is unchanged (6 digits) and verification still
+// Guessing is bounded by the per-token attempt cap (5) and the
+// per-account attempt bucket (10/10 min, charged before the OTP check).
+// The code space is unchanged (6 digits) and verification still
 // compares against the stored HMAC hash — the derivation is only ever used
 // to (re-)produce the code for sending, never to accept one.
 export function deriveEmailOtp(
@@ -154,12 +147,14 @@ export function isUsableAuthToken(
   expectedPurpose: AuthTokenPurpose,
   now = new Date(),
 ): boolean {
-  // Prompt J Run 4 (N2): failedAttempts no longer gates usability — a
-  // wrong guess must not kill the live code in the owner's inbox (see
-  // EMAIL_OTP_MAX_ATTEMPTS above). The token is usable until it expires
-  // or is consumed; guessing is bounded by the VERIFY_EMAIL rate
-  // limiters, not by this check. The failedAttempts field stays on the
-  // row for audit — it is simply not read here any more.
+  // H1: an email-verification code is invalidated after
+  // EMAIL_OTP_MAX_ATTEMPTS wrong guesses. Password-reset tokens are
+  // long random values and are not attempt-capped here.
+  if (
+    expectedPurpose === "EMAIL_VERIFICATION" &&
+    (token.failedAttempts ?? 0) >= EMAIL_OTP_MAX_ATTEMPTS
+  )
+    return false;
   return (
     token.purpose === expectedPurpose &&
     token.usedAt === null &&

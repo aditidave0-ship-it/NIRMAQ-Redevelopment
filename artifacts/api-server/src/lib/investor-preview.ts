@@ -99,7 +99,7 @@ export function investorPreviewCookieValid(
   config: InvestorPreviewConfig | null,
   now = new Date(),
 ): boolean {
-  if (!config || typeof value !== "string") return false;
+  if (!config || typeof value !== "string" || value.length > 256) return false;
   const parts = value.split(".");
   if (parts.length !== 3 || parts[0] !== "v1") return false;
   const expiresAtMs = Number(parts[1]);

@@ -122,6 +122,8 @@ export async function sendOperationalAlert(
         details,
       }),
       signal: controller.signal,
+      // A redirect must never carry the secret header to another origin.
+      redirect: "error",
     });
     if (!response.ok) {
       logger.warn(

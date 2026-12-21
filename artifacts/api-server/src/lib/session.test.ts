@@ -6,7 +6,9 @@ import {
   hashPassword,
   readSession,
   requireRole,
+  sessionCookieSecure,
   verifyPassword,
+  verifyPasswordDummy,
 } from "./session";
 
 test("password hashes are salted and verify only the original password", () => {
@@ -75,4 +77,34 @@ test("logout with a JSON session cookie still clears the cookie", async () => {
   );
   assert.equal(cleared.length, 1);
   assert.equal(cleared[0].name, SESSION_COOKIE);
+});
+
+test("session cookie is Secure unless explicit local development (M4)", () => {
+  assert.equal(sessionCookieSecure({} as NodeJS.ProcessEnv), true);
+  assert.equal(
+    sessionCookieSecure({ NODE_ENV: "production" } as NodeJS.ProcessEnv),
+    true,
+  );
+  assert.equal(
+    sessionCookieSecure({
+      NODE_ENV: "development",
+      RENOVA_LOCAL_DEV: "true",
+      VERCEL_ENV: "production",
+    } as NodeJS.ProcessEnv),
+    true,
+  );
+  assert.equal(
+    sessionCookieSecure({ NODE_ENV: "development" } as NodeJS.ProcessEnv),
+    false,
+  );
+  assert.equal(
+    sessionCookieSecure({ RENOVA_LOCAL_DEV: "true" } as NodeJS.ProcessEnv),
+    false,
+  );
+});
+
+// Security audit 2026-12-21: ineligible logins pay the same scrypt
+// cost as a wrong password (enumeration timing), and never match.
+test("dummy password verification never matches", () => {
+  assert.equal(verifyPasswordDummy("any-password-at-all"), false);
 });

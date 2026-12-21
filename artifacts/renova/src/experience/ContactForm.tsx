@@ -1,30 +1,63 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { CONTACT_EMAIL } from "../brand";
 import { submitWeb3FormsEnquiry } from "../lib/web3forms";
+import {
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  validateEnquiryFields,
+  type FieldErrors,
+} from "../lib/validation";
 import { ExperienceHeader, ExperienceFooter } from "./Header";
 export function ContactForm() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    [fieldErrors, setFieldErrors] = useState<FieldErrors>({}),
     [reference, setReference] = useState("");
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`contact-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field]
+      ? `contact-${field}-error`
+      : undefined,
+  });
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    setBusy(true);
+    if (submittingRef.current) return; // prevent double submit
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const enquiry = {
+      name: String(data.get("name") ?? ""),
+      organizationName: String(data.get("organizationName") ?? ""),
+      email: String(data.get("email") ?? ""),
+      phone: String(data.get("phone") ?? ""),
+      city: String(data.get("city") ?? ""),
+      actorType: String(data.get("actorType") ?? "Contact"),
+      subject: String(data.get("subject") ?? "Website enquiry"),
+      message: String(data.get("message") ?? ""),
+      consent: data.get("consent") === "on",
+    };
+    // Proper client validation before Web3Forms — not HTML5 alone.
+    const errors = validateEnquiryFields(enquiry, { messageMax: 4800 });
+    setFieldErrors(errors);
     setError("");
+    if (Object.keys(errors).length > 0) {
+      focusFirstFieldError(form, errors);
+      return;
+    }
+    submittingRef.current = true;
+    setBusy(true);
     try {
-      if (data.get("consent") !== "on")
-        throw new Error("Consent is required to submit an enquiry.");
+      const { consent: _consent, ...enquiryFields } = enquiry;
       const reference = await submitWeb3FormsEnquiry({
-        name: String(data.get("name") ?? ""),
-        organizationName: String(data.get("organizationName") ?? ""),
-        email: String(data.get("email") ?? ""),
-        phone: String(data.get("phone") ?? ""),
-        city: String(data.get("city") ?? ""),
-        actorType: String(data.get("actorType") ?? "Contact"),
-        subject: String(data.get("subject") ?? "Website enquiry"),
-        message: String(data.get("message") ?? ""),
+        ...enquiryFields,
         source: "WEBSITE_CONTACT_FORM",
         website: String(data.get("website") ?? ""),
       });
@@ -34,6 +67,7 @@ export function ContactForm() {
         cause instanceof Error ? cause.message : "Unable to send enquiry.",
       );
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
@@ -52,56 +86,62 @@ export function ContactForm() {
       </div>
     );
   return (
-    <form className="experience-contact-form" onSubmit={submit}>
+    <form className="experience-contact-form" onSubmit={submit} noValidate>
       <div className="experience-form-row">
         <label>
           Name
           <input
             name="name"
+            {...invalid("name")}
             required
             minLength={2}
             maxLength={160}
             autoComplete="name"
           />
-        </label>
+        {fieldError("name")}</label>
         <label>
           Email
           <input
             name="email"
+            {...invalid("email")}
             type="email"
             required
             maxLength={320}
             autoComplete="email"
           />
-        </label>
+        {fieldError("email")}</label>
       </div>
       <div className="experience-form-row">
         <label>
           Phone
           <input
             name="phone"
+            {...invalid("phone")}
             type="tel"
+            inputMode="tel"
+            pattern={PHONE_PATTERN}
             required
             minLength={10}
             maxLength={40}
             autoComplete="tel"
           />
-        </label>
+        {fieldError("phone")}</label>
         <label>
           Society / organization / practice
           <input
             name="organizationName"
+            {...invalid("organizationName")}
             required
             minLength={2}
             maxLength={220}
             autoComplete="organization"
           />
-        </label>
+        {fieldError("organizationName")}</label>
       </div>
       <div className="experience-form-row">
         <label>
           I am a
-          <select name="actorType" defaultValue="Housing Society">
+          <select name="actorType" defaultValue="Housing Society" required {...invalid("actorType")}>
             <option>Housing Society</option>
             <option>Developer</option>
             <option>PMC</option>
@@ -114,18 +154,20 @@ export function ContactForm() {
           City
           <input
             name="city"
+            {...invalid("city")}
             required
             minLength={2}
             maxLength={160}
             defaultValue="Mumbai"
             autoComplete="address-level2"
           />
-        </label>
+        {fieldError("city")}</label>
       </div>
       <label>
         Subject / Requirement
         <input
           name="subject"
+            {...invalid("subject")}
           required
           minLength={3}
           maxLength={160}
@@ -138,35 +180,37 @@ export function ContactForm() {
                 "")
           }
         />
-      </label>
+      {fieldError("subject")}</label>
       <label>
         Message
         <textarea
           name="message"
+            {...invalid("message")}
           required
           minLength={10}
           maxLength={4800}
           rows={4}
           placeholder="Tell us about your society, requirement or question."
         />
-      </label>
+      {fieldError("message")}</label>
       {/* Honeypot: hidden from people, filled only by bots. The API
           rejects any submission where this has a value. */}
       <div aria-hidden="true" style={{ display: "none" }}>
         <label>
           Website
-          <input name="website" tabIndex={-1} autoComplete="off" />
+          <input name="website" maxLength={500} tabIndex={-1} autoComplete="off" />
         </label>
       </div>
       <label className="experience-consent">
-        <input name="consent" type="checkbox" required />
+        <input name="consent" type="checkbox" required {...invalid("consent")} />
         <span>
           I agree that NIRMAQ may use these details to respond to this enquiry.
-          NIRMAQ staff handling enquiries can access them. <Link href="/privacy">
+          NIRMAQ staff handling enquiries can access them. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ's email inbox, which is the system of record for enquiries. 
+          <Link href="/privacy">
             Read the Privacy Notice
           </Link>.
         </span>
-      </label>
+      {fieldError("consent")}</label>
       {error && (
         <p role="alert" className="experience-error">
           {error}

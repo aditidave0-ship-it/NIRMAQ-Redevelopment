@@ -10,6 +10,7 @@ import { pinoHttp } from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { registrationTestTokenSetInProduction } from "./routes/auth";
+import { clientErrorMessage } from "./lib/http-error";
 
 const app: Express = express();
 
@@ -111,9 +112,14 @@ app.use(cookieParser());
 // error handler below also applies them, so a parser error on any path
 // still carries them.
 app.use("/api", securityHeaders);
-app.use("/api/billing/webhook", express.raw({ type: "application/json", limit: "256kb" }));
+app.use(
+  "/api/billing/webhook",
+  express.raw({ type: "application/json", limit: "256kb" }),
+);
 app.use(express.json({ limit: "256kb", strict: true }));
-app.use(express.urlencoded({ extended: true, limit: "256kb" }));
+app.use(
+  express.urlencoded({ extended: true, limit: "256kb", parameterLimit: 100 }),
+);
 
 app.use("/api", router);
 
@@ -151,6 +157,16 @@ const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
   // any non-error middleware, so apply the headers here too (setHeader
   // replaces, so a response that already has them is unchanged).
   applySecurityHeaders(res);
+  // 429s carry an honest Retry-After: the limiter computes seconds to
+  // its window rollover; other 429s default to a minute.
+  if (responseStatus === 429) {
+    const retryAfter =
+      typeof error?.retryAfterSeconds === "number" &&
+      Number.isFinite(error.retryAfterSeconds)
+        ? Math.min(86400, Math.max(1, Math.trunc(error.retryAfterSeconds)))
+        : 60;
+    res.setHeader("Retry-After", String(retryAfter));
+  }
 
   res.status(responseStatus).json({
     error: isValidationError
@@ -166,16 +182,19 @@ const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
               ? "Internal server error"
               : error instanceof SyntaxError
                 ? "Invalid request body"
-                : error?.message || "Invalid request",
+                : // Allowlist (lib/http-error.ts): only crafted
+                  // client-facing messages are shown; a raw library
+                  // message under a <500 status never leaks.
+                  clientErrorMessage(error, responseStatus),
     ...(req.id ? { requestId: req.id } : {}),
     ...(isValidationError && Array.isArray(error?.issues)
       ? {
-          issues: error.issues.map(
-            (issue: { path?: unknown[]; message?: string }) => ({
+          issues: error.issues
+            .slice(0, 20)
+            .map((issue: { path?: unknown[]; message?: string }) => ({
               field: issue.path?.join("."),
               message: issue.message,
-            }),
-          ),
+            })),
         }
       : {}),
   });

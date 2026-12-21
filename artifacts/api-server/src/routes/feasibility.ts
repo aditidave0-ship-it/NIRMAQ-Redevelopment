@@ -1,9 +1,26 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
-import express, { Router, type IRouter } from "express";
+import express, {
+  Router,
+  type IRouter,
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import { del, get, put } from "@vercel/blob";
 import { z } from "@workspace/api-zod";
-import { and, asc, count, desc, eq, inArray, lt, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  lt,
+  ne,
+  or,
+} from "drizzle-orm";
 import {
   authRateLimitSubject,
   enforceAuthRateLimit,
@@ -36,77 +53,100 @@ import {
 } from "../lib/feasibility-policy";
 import { closeStaleDraftFeasibilityRequests } from "../lib/feasibility-maintenance";
 import { parseListPagination } from "../lib/pagination";
+import { parseEmptyBody, phoneSchema } from "../lib/validation";
+import { writeAuditLogBestEffort } from "../lib/audit";
 
 const router: IRouter = Router();
 const optionalText = (max: number) =>
   z.string().trim().max(max).nullable().optional();
-const optionalInteger = z
-  .number()
-  .int()
-  .nonnegative()
-  .max(1_000_000)
-  .nullable()
-  .optional();
 
-const societyDetailsSchema = z.object({
-  societyName: z.string().trim().min(2).max(220),
-  propertyAddress: z.string().trim().min(5).max(2000),
-  locality: z.string().trim().min(2).max(180),
-  city: z.string().trim().min(2).max(120),
-  pinCode: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, "Enter a valid 6-digit PIN code"),
-  contactPerson: z.string().trim().min(2).max(160),
-  contactEmail: z.string().trim().email().max(320),
-  contactPhone: z.string().trim().min(8).max(40),
-});
+const societyDetailsSchema = z
+  .object({
+    societyName: z.string().trim().min(2).max(220),
+    propertyAddress: z.string().trim().min(5).max(2000),
+    locality: z.string().trim().min(2).max(180),
+    city: z.string().trim().min(2).max(120),
+    pinCode: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Enter a valid 6-digit PIN code"),
+    contactPerson: z.string().trim().min(2).max(160),
+    contactEmail: z.string().trim().email().max(320),
+    contactPhone: phoneSchema,
+  })
+  .strict();
 
-const propertyDataSchema = z.object({
-  plotArea: optionalText(160),
-  numberBuildings: optionalInteger,
-  numberWings: optionalInteger,
-  existingFloors: optionalText(160),
-  residentialUnits: optionalInteger,
-  commercialUnits: optionalInteger,
-  existingBuiltUpInformation: optionalText(4000),
-  approximateBuildingAge: optionalInteger,
-  existingParking: optionalText(2000),
-  existingAmenities: optionalText(2000),
-  ctsSurveyInformation: optionalText(2000),
-  existingApprovedPlans: optionalText(2000),
-  propertyCardInformation: optionalText(2000),
-  conveyanceInformation: optionalText(2000),
-  existingFsiInformation: optionalText(2000),
-  roadWidth: optionalText(160),
-  reservationsRestrictions: optionalText(4000),
-  otherPropertyInformation: optionalText(4000),
-  unknownFields: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
-});
+const boundedInteger = (max: number) =>
+  z.number().int().nonnegative().max(max).nullable().optional();
 
-const requestInputSchema = societyDetailsSchema.extend({
-  propertyData: propertyDataSchema,
-});
-const statusSchema = z.object({
-  status: z.enum(FEASIBILITY_STATUSES),
-  note: optionalText(4000),
-  missingInformation: optionalText(4000),
-});
-const assessmentSchema = z.object({
-  existingProperty: optionalText(8000),
-  plotInformation: optionalText(8000),
-  existingBuiltUpArea: optionalText(8000),
-  applicablePlanningInputs: optionalText(8000),
-  potentialDevelopmentInputs: optionalText(8000),
-  rehabilitationRequirement: optionalText(8000),
-  potentialSaleComponent: optionalText(8000),
-  parkingAmenityConsiderations: optionalText(8000),
-  keyConstraints: optionalText(8000),
-  professionalNotes: optionalText(8000),
-  documentsReviewed: z.array(z.string().uuid()).max(100).default([]),
-  assumptions: z.array(z.string().trim().min(2).max(4000)).max(100).default([]),
-  assessmentDate: z.string().datetime().nullable().optional(),
-});
+const propertyDataSchema = z
+  .object({
+    plotArea: optionalText(160),
+    numberBuildings: boundedInteger(1000),
+    numberWings: boundedInteger(5000),
+    existingFloors: optionalText(160),
+    residentialUnits: boundedInteger(100000),
+    commercialUnits: boundedInteger(100000),
+    existingBuiltUpInformation: optionalText(4000),
+    approximateBuildingAge: boundedInteger(300),
+    existingParking: optionalText(2000),
+    existingAmenities: optionalText(2000),
+    ctsSurveyInformation: optionalText(2000),
+    existingApprovedPlans: optionalText(2000),
+    propertyCardInformation: optionalText(2000),
+    conveyanceInformation: optionalText(2000),
+    existingFsiInformation: optionalText(2000),
+    roadWidth: optionalText(160),
+    reservationsRestrictions: optionalText(4000),
+    otherPropertyInformation: optionalText(4000),
+    unknownFields: z
+      .array(z.string().trim().min(1).max(80))
+      .max(30)
+      .refine((values) => new Set(values).size === values.length, {
+        message: "unknownFields must not contain duplicates",
+      })
+      .default([]),
+  })
+  .strict();
+
+const requestInputSchema = societyDetailsSchema
+  .extend({
+    propertyData: propertyDataSchema,
+  })
+  .strict();
+const statusSchema = z
+  .object({
+    status: z.enum(FEASIBILITY_STATUSES),
+    note: optionalText(4000),
+    missingInformation: optionalText(4000),
+  })
+  .strict();
+const assessmentSchema = z
+  .object({
+    existingProperty: optionalText(8000),
+    plotInformation: optionalText(8000),
+    existingBuiltUpArea: optionalText(8000),
+    applicablePlanningInputs: optionalText(8000),
+    potentialDevelopmentInputs: optionalText(8000),
+    rehabilitationRequirement: optionalText(8000),
+    potentialSaleComponent: optionalText(8000),
+    parkingAmenityConsiderations: optionalText(8000),
+    keyConstraints: optionalText(8000),
+    professionalNotes: optionalText(8000),
+    documentsReviewed: z
+      .array(z.string().uuid())
+      .max(100)
+      .refine((values) => new Set(values).size === values.length, {
+        message: "documentsReviewed must not contain duplicates",
+      })
+      .default([]),
+    assumptions: z
+      .array(z.string().trim().min(2).max(4000))
+      .max(100)
+      .default([]),
+    assessmentDate: z.string().datetime().nullable().optional(),
+  })
+  .strict();
 
 const ALLOWED_DOCUMENT_TYPES = new Set([
   "application/pdf",
@@ -511,9 +551,7 @@ router.post(
               ne(feasibilityRequests.status, "CLOSED"),
             ),
           );
-        if (
-          (open?.value ?? 0) >= MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY
-        )
+        if ((open?.value ?? 0) >= MAX_OPEN_FEASIBILITY_REQUESTS_PER_SOCIETY)
           throw tooManyRequestsError();
         const rows = await tx
           .insert(feasibilityRequests)
@@ -643,6 +681,7 @@ router.post(
   requireRole("SOCIETY"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       const record = await requestRecord(String(request.params.id));
       if (!record)
         return response
@@ -701,7 +740,10 @@ router.post(
 function decodeUploadHeader(
   value: string | string[] | undefined,
 ): string | undefined {
-  if (typeof value !== "string" || value.length === 0) return undefined;
+  // Encoded values are at most ~3x the decoded cap (500 chars); refuse
+  // oversized headers before decoding them.
+  if (typeof value !== "string" || value.length === 0 || value.length > 2048)
+    return undefined;
   try {
     return decodeURIComponent(value);
   } catch {
@@ -709,10 +751,160 @@ function decodeUploadHeader(
   }
 }
 
+const uploadFileNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .regex(/^[^\u0000-\u001f\u007f]+$/, "Invalid file name");
+const uploadCategorySchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .regex(/^[^\u0000-\u001f\u007f]+$/, "Invalid category");
+
+// Security audit 2026-12-21 — upload quota/concurrency BEFORE the body
+// is parsed. express.raw buffers up to 10 MB per request; previously
+// ownership, status, quota and header validation all ran after that
+// buffering, so an ineligible caller could still force 10 MB reads.
+// This pre-check runs before the parser: storage configured, declared
+// content-length within the cap, allowed content type, metadata in
+// headers (not query), request exists, caller owns it, status allows
+// documents, and the document cap is not already reached. The handler
+// re-checks everything after parsing (defence in depth) and the
+// rate-limit charge stays after content validation, so an invalid
+// upload still does not consume quota.
+async function feasibilityUploadPrecheck(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!privateStorageConfigured())
+      return response
+        .status(503)
+        .json({ error: "Secure document storage is not configured yet" });
+    const declaredLength = request.headers["content-length"];
+    if (declaredLength !== undefined) {
+      if (!/^\d{1,10}$/.test(declaredLength))
+        return response.status(400).json({ error: "Invalid content length" });
+      if (Number(declaredLength) > MAX_DOCUMENT_BYTES)
+        return response.status(413).json({ error: "Document is too large" });
+      if (Number(declaredLength) === 0)
+        return response
+          .status(400)
+          .json({ error: "Document content is required" });
+    }
+    const contentType = String(request.headers["content-type"] ?? "").split(
+      ";",
+    )[0];
+    if (!ALLOWED_DOCUMENT_TYPES.has(contentType))
+      return response
+        .status(415)
+        .json({ error: "Only PDF, JPG and PNG documents are supported" });
+    if (
+      request.query.fileName !== undefined ||
+      request.query.category !== undefined
+    )
+      return response.status(400).json({
+        error:
+          "Send fileName and category in request headers, not the query string",
+      });
+    uploadFileNameSchema.parse(
+      decodeUploadHeader(request.headers["x-feasibility-filename"]),
+    );
+    uploadCategorySchema.parse(
+      decodeUploadHeader(request.headers["x-feasibility-category"]),
+    );
+    const record = await requestRecord(String(request.params.id));
+    if (!record)
+      return response
+        .status(404)
+        .json({ error: "Feasibility request not found" });
+    assertFeasibilityOwnership(
+      record.societyId,
+      await societyIdForOrganization(request.auth!.organizationId),
+    );
+    if (!canSocietyEditFeasibility(record.status))
+      return response
+        .status(409)
+        .json({ error: "Documents cannot be added in this status" });
+    const [existing] = await getDb()
+      .select({ value: count() })
+      .from(feasibilityDocuments)
+      .where(
+        and(
+          eq(feasibilityDocuments.requestId, record.id),
+          or(
+            eq(feasibilityDocuments.status, "AVAILABLE"),
+            and(
+              eq(feasibilityDocuments.status, "PENDING_UPLOAD"),
+              gt(
+                feasibilityDocuments.createdAt,
+                new Date(Date.now() - PENDING_DOCUMENT_TTL_MS),
+              ),
+            ),
+          ),
+        ),
+      );
+    if ((existing?.value ?? 0) >= FEASIBILITY_DOCUMENT_CAP) {
+      response.setHeader("Retry-After", "3600");
+      return response
+        .status(429)
+        .json({ error: "Too many requests. Please try again later." });
+    }
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+}
+
+// In-process concurrency cap for upload parsing: at most this many
+// 10 MB bodies are buffered at once per instance. (Serverless runs
+// several instances, so this bounds per-instance memory, not global
+// throughput — the per-request quota above is the global bound.)
+export const MAX_CONCURRENT_DOCUMENT_UPLOADS = 4;
+let activeDocumentUploads = 0;
+
+export function tryAcquireDocumentUploadSlot(): boolean {
+  if (activeDocumentUploads >= MAX_CONCURRENT_DOCUMENT_UPLOADS) return false;
+  activeDocumentUploads += 1;
+  return true;
+}
+
+export function releaseDocumentUploadSlot(): void {
+  activeDocumentUploads = Math.max(0, activeDocumentUploads - 1);
+}
+
+function documentUploadConcurrencyGuard(
+  _request: Request,
+  response: Response,
+  next: NextFunction,
+) {
+  if (!tryAcquireDocumentUploadSlot()) {
+    response.setHeader("Retry-After", "5");
+    return response
+      .status(429)
+      .json({ error: "Too many requests. Please try again later." });
+  }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    releaseDocumentUploadSlot();
+  };
+  response.once("finish", release);
+  response.once("close", release);
+  return next();
+}
+
 router.post(
   "/feasibility/:id/documents",
   requireAuth(),
   requireRole("SOCIETY"),
+  feasibilityUploadPrecheck,
+  documentUploadConcurrencyGuard,
   express.raw({
     type: ["application/pdf", "image/jpeg", "image/png"],
     limit: MAX_DOCUMENT_BYTES,
@@ -757,18 +949,12 @@ router.post(
           error:
             "Send fileName and category in request headers, not the query string",
         });
-      const fileName = z
-        .string()
-        .trim()
-        .min(1)
-        .max(500)
-        .parse(decodeUploadHeader(request.headers["x-feasibility-filename"]));
-      const category = z
-        .string()
-        .trim()
-        .min(2)
-        .max(80)
-        .parse(decodeUploadHeader(request.headers["x-feasibility-category"]));
+      const fileName = uploadFileNameSchema.parse(
+        decodeUploadHeader(request.headers["x-feasibility-filename"]),
+      );
+      const category = uploadCategorySchema.parse(
+        decodeUploadHeader(request.headers["x-feasibility-category"]),
+      );
       const contentType = String(request.headers["content-type"] ?? "").split(
         ";",
       )[0];
@@ -852,12 +1038,17 @@ router.get(
           record.societyId,
           await societyIdForOrganization(request.auth!.organizationId),
         );
+      // Validate the UUID before it reaches a uuid column comparison
+      // (a malformed id is a 404, never a database error).
+      const documentId = z.string().uuid().safeParse(request.params.documentId);
+      if (!documentId.success)
+        return response.status(404).json({ error: "Document not found" });
       const [document] = await getDb()
         .select()
         .from(feasibilityDocuments)
         .where(
           and(
-            eq(feasibilityDocuments.id, String(request.params.documentId)),
+            eq(feasibilityDocuments.id, documentId.data),
             eq(feasibilityDocuments.requestId, record.id),
             eq(feasibilityDocuments.status, "AVAILABLE"),
           ),
@@ -868,6 +1059,15 @@ router.get(
       const blob = await get(document.storageKey, { access: "private" });
       if (!blob || blob.statusCode !== 200)
         return response.status(404).json({ error: "Document not found" });
+      // Sensitive-read audit (best-effort): private document downloads,
+      // whoever the reader is.
+      await writeAuditLogBestEffort(getDb(), {
+        actorUserId: request.auth!.userId,
+        action: "FEASIBILITY_DOCUMENT_DOWNLOADED",
+        entityType: "FEASIBILITY_REQUEST",
+        entityId: record.id,
+        metadata: { documentId: document.id, role: request.auth!.role },
+      });
       response.setHeader("Content-Type", document.contentType);
       response.setHeader(
         "Content-Disposition",
@@ -920,6 +1120,7 @@ router.post(
   requireRole("ADMIN"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       // Prompt J Run 2 follow-up, Task 11 (C4) — manual trigger for the
       // stale-DRAFT auto-close (lib/feasibility-maintenance.ts), following
       // the /admin/enquiry-email-jobs/process pattern. There is no
@@ -954,6 +1155,13 @@ router.get(
         return response
           .status(404)
           .json({ error: "Feasibility request not found" });
+      // Sensitive-read audit (best-effort).
+      await writeAuditLogBestEffort(getDb(), {
+        actorUserId: request.auth!.userId,
+        action: "ADMIN_FEASIBILITY_READ",
+        entityType: "FEASIBILITY_REQUEST",
+        entityId: detail.id,
+      });
       return response.json({ request: detail });
     } catch (error) {
       return next(error);
@@ -1164,6 +1372,7 @@ router.post(
   requireRole("ADMIN"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       const record = await requestRecord(String(request.params.id));
       if (!record)
         return response
@@ -1194,9 +1403,7 @@ router.post(
           .limit(1);
         if (!assessment || !assessmentHasPublishableContent(assessment))
           throw Object.assign(
-            new Error(
-              "Record a professional assessment before publishing",
-            ),
+            new Error("Record a professional assessment before publishing"),
             { status: 409 },
           );
 

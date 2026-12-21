@@ -13,7 +13,9 @@ import {
   passwordHashNeedsRehash,
   readSession,
   revokeUserSessions,
+  sessionCookieSecure,
   verifyPassword,
+  verifyPasswordDummy,
 } from "../lib/session";
 import { writeAuditLog, writeAuditLogBestEffort } from "../lib/audit";
 import {
@@ -36,10 +38,11 @@ import {
 } from "../lib/email";
 import {
   authRateLimitSubject,
+  chargeAuthAttempt,
   clearAuthFailures,
   enforceAuthRateLimit,
-  recordAuthFailure,
   tooManyRequestsError,
+  retryAfterSecondsForWindow,
   AUTH_RATE_LIMIT_POLICIES,
   type AuthRateLimitAction,
   type AuthRateLimitPolicy,
@@ -80,71 +83,89 @@ const emailSchema = z
   .email()
   .max(320)
   .transform((email) => email.toLowerCase());
-// Video 4 gap (20 Dec 2026): the 8-character floor alone accepted
+// Video 4 gap (20 Dec 2026): the old 8-character floor alone accepted
 // "password123" and "qwertyui". Every password SET (register, reset,
 // change) shares this schema, so common/patterned passwords are refused
 // server-side in one place. Login does not use it — an existing password
-// keeps working until its owner changes it. Raising the floor itself is
-// an owner decision and is not done here.
+// keeps working until its owner changes it. Security audit 2026-12-21:
+// the owner authorised raising the floor to 12 (matching the first-admin
+// provisioning rule); existing shorter passwords still log in and are
+// only refused when next set.
+export const PASSWORD_MIN_LENGTH = 12;
 const passwordSchema = z
   .string()
-  .min(8)
+  .min(PASSWORD_MIN_LENGTH, "Use at least 12 characters")
   .max(128)
   .refine((password) => !isCommonOrPatternedPassword(password), {
     message: PASSWORD_POLICY_MESSAGE,
   });
-const registrationSchema = z.object({
-  email: emailSchema,
-  password: passwordSchema,
-  displayName: z.string().trim().min(2).max(160),
-  participantType: participantSchema,
-  organizationName: z.string().trim().min(2).max(220),
-  location: z.string().trim().max(160).optional(),
-  // Server-side 18+ attestation (Phase B privacy): the declaration is a
-  // required field and a row is recorded in user_attestations — no date of
-  // birth or identity documents are collected.
-  ageAttestation: z.literal(true, {
-    message: "You must confirm you are at least 18 years old",
-  }),
-}).superRefine((input, ctx) => {
-  // A password built from the account's own email/name/organisation is
-  // guessable from public details; only registration knows all three.
-  if (
-    isCommonOrPatternedPassword(input.password, {
-      email: input.email,
-      displayName: input.displayName,
-      organizationName: input.organizationName,
-    })
-  ) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["password"],
-      message: PASSWORD_POLICY_MESSAGE,
-    });
-  }
-});
-const loginSchema = z.object({
-  email: emailSchema,
-  password: z.string().min(1).max(128),
-});
-const emailRequestSchema = z.object({ email: emailSchema });
-const verificationOtpSchema = z.object({
-  email: emailSchema,
-  otp: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, "Enter the six-digit code"),
-});
-const tokenSchema = z.object({ token: z.string().min(32).max(256) });
-const resetPasswordSchema = tokenSchema.extend({ password: passwordSchema });
+const registrationSchema = z
+  .object({
+    email: emailSchema,
+    password: passwordSchema,
+    displayName: z.string().trim().min(2).max(160),
+    participantType: participantSchema,
+    organizationName: z.string().trim().min(2).max(220),
+    location: z.string().trim().max(160).optional(),
+    // Server-side 18+ attestation (Phase B privacy): the declaration is a
+    // required field and a row is recorded in user_attestations — no date of
+    // birth or identity documents are collected.
+    ageAttestation: z.literal(true, {
+      message: "You must confirm you are at least 18 years old",
+    }),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    // A password built from the account's own email/name/organisation is
+    // guessable from public details; only registration knows all three.
+    if (
+      isCommonOrPatternedPassword(input.password, {
+        email: input.email,
+        displayName: input.displayName,
+        organizationName: input.organizationName,
+      })
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["password"],
+        message: PASSWORD_POLICY_MESSAGE,
+      });
+    }
+  });
+const loginSchema = z
+  .object({
+    email: emailSchema,
+    password: z.string().min(1).max(128),
+  })
+  .strict();
+const emailRequestSchema = z.object({ email: emailSchema }).strict();
+const verificationOtpSchema = z
+  .object({
+    email: emailSchema,
+    otp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, "Enter the six-digit code"),
+  })
+  .strict();
+const tokenSchema = z.object({ token: z.string().min(32).max(256) }).strict();
+const resetPasswordSchema = tokenSchema
+  .extend({ password: passwordSchema })
+  .strict();
 // Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
 // The current password is required and checked server-side; a successful
 // change bumps credentialVersion and revokes every session (including the
 // one making the request), so the user signs in again with the new password.
-const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1).max(128),
-  password: passwordSchema,
-});
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    password: passwordSchema,
+  })
+  .strict()
+  .refine((input) => input.password !== input.currentPassword, {
+    message: "Choose a password different from your current password",
+    path: ["password"],
+  });
 
 const AUTH_RATE_LIMITS: Record<AuthRateLimitAction, AuthRateLimitPolicy> =
   AUTH_RATE_LIMIT_POLICIES;
@@ -217,7 +238,7 @@ function hasRegistrationTestAccess(request: {
   if (isRealProductionEnvironment()) return false;
   const expected = process.env.RENOVA_REGISTRATION_TEST_TOKEN;
   const provided = request.get("x-renova-registration-test");
-  if (!expected || !provided) return false;
+  if (!expected || !provided || provided.length > 512) return false;
   const left = Buffer.from(expected);
   const right = Buffer.from(provided);
   return left.length === right.length && timingSafeEqual(left, right);
@@ -235,9 +256,11 @@ function requestOrigin(request: {
   get(name: string): string | undefined;
 }): string | null {
   const origin = request.get("origin");
-  if (origin !== undefined) return origin; // "null" (serialised origin) never matches
+  if (origin !== undefined)
+    return origin.length <= 2048 ? origin : "oversized-origin";
   const referer = request.get("referer");
   if (referer === undefined) return null;
+  if (referer.length > 2048) return "oversized-referer";
   try {
     return new URL(referer).origin;
   } catch {
@@ -279,10 +302,9 @@ function rejectCrossSiteRequest(
 // Returning 409 for an existing email vs 202 for a new one let anyone
 // validate email lists. The caller supplied the email, so echoing it
 // leaks nothing. For a VERIFIED existing address no account is created
-// and no email is sent. For an UNVERIFIED existing address (Prompt J
-// Run 4, N1) the response is the same — but the registration is reclaimed
-// below, and a real verification code IS sent to that inbox, so the
-// inbox owner can claim the account (see the register handler).
+// and no email is sent. For an UNVERIFIED existing address (H2) the
+// response is the same and only the existing verification code is
+// re-sent to that inbox — no stored field is replaced.
 function neutralRegistrationResponse(email: string) {
   return {
     message: "Enter the six-digit code sent to your email",
@@ -319,7 +341,7 @@ async function rateLimitAuthRequest(
   // Prompt J Run 2 follow-up, Task 7 (B1) — the per-account bucket for
   // LOGIN / VERIFY_EMAIL / CHANGE_PASSWORD is no longer charged here. It
   // is charged after the credential check, only on a real failure (see
-  // recordFailedAuthAttempt): counting every attempt up front let anyone
+  // chargeAuthAttemptBeforeCheck): counting every attempt up front let anyone
   // who knew a victim's email exhaust the victim's budget. The per-IP
   // bucket (10x) still runs up front — it bounds floods from one IP and
   // cannot target a single account. Resend / forgot / registration keep
@@ -343,34 +365,44 @@ async function rateLimitAuthRequest(
   }
 }
 
-// Prompt J Run 2 follow-up, Task 7 (B1) — charge one failed credential /
-// OTP attempt to the per-account bucket and decide the refusal. Called
-// ONLY after a real credential was checked and failed, never for
-// pre-check rejections (unknown email, already-verified account, missing
-// or expired token). Throws 429 when the failure budget is spent, or
-// 429 AUTH_CHALLENGE_REQUIRED once the challenge threshold is reached
-// and no verified challenge token was presented (see lib/auth-challenge.ts).
-// A correct credential never reaches this function, so the bucket bounds
-// guessing and never locks the owner out.
-async function recordFailedAuthAttempt(
+// Security audit 2026-12-21 (H1) — charge the per-account bucket
+// BEFORE the credential/OTP comparison and refuse once the budget is
+// spent, so guessing is bounded per account across all source IPs and
+// parallel attempts are all counted. A successful check clears the
+// bucket (clearAuthFailuresBestEffort), so legitimate sign-in does not
+// consume it. Callers charge only when a real credential/token exists
+// to check against, so unknown addresses mint no buckets.
+async function chargeAuthAttemptBeforeCheck(
   database: ReturnType<typeof getDb>,
-  request: { get?(name: string): string | undefined },
   email: string,
   action: AuthRateLimitAction,
-): Promise<void> {
-  const count = await recordAuthFailure(
+): Promise<number> {
+  const count = await chargeAuthAttempt(
     database,
     action,
     email,
     AUTH_RATE_LIMITS[action],
   );
+  if (count > AUTH_RATE_LIMITS[action].limit)
+    throw tooManyRequestsError(
+      retryAfterSecondsForWindow(AUTH_RATE_LIMITS[action]),
+    );
+  return count;
+}
+
+// After a failed check, the CAPTCHA hook may tighten the refusal once
+// the challenge threshold is reached (see lib/auth-challenge.ts). The
+// attempt was already charged before the check (H1).
+async function assertChallengeAfterFailure(
+  request: { get?(name: string): string | undefined },
+  count: number,
+): Promise<void> {
   if (authChallengeRequired(count)) {
     const challenge = await verifyAuthChallengeToken(
       request.get?.(AUTH_CHALLENGE_HEADER),
     );
     if (!challenge.verified) throw authChallengeRequiredError();
   }
-  if (count > AUTH_RATE_LIMITS[action].limit) throw tooManyRequestsError();
 }
 
 // A successful credential check resets the per-account failure count, so
@@ -383,12 +415,7 @@ async function clearAuthFailuresBestEffort(
   email: string,
 ): Promise<void> {
   try {
-    await clearAuthFailures(
-      database,
-      action,
-      email,
-      AUTH_RATE_LIMITS[action],
-    );
+    await clearAuthFailures(database, action, email, AUTH_RATE_LIMITS[action]);
   } catch (error) {
     logger.warn(
       { operation: "clear-auth-failures", action, error },
@@ -605,54 +632,49 @@ router.post("/auth/register", async (request, response, next) => {
     const identity = registrationIdentity(input.participantType);
     const database = getDb();
     await rateLimitAuthRequest(database, request, input.email, "REGISTER");
-    // Prompt J Run 4 (N1) — pre-registration squat. Register used to
-    // create the full account graph before email proof, with no expiry
-    // and no self-recovery: anyone who registered first with a victim's
-    // email squatted it (the victim's re-register returned 409 twice,
-    // and forgot-password only served active+verified accounts). The
-    // squat is now unusable and recoverable, three ways:
-    //   1. RECLAIM (here): re-registering with an UNVERIFIED email
-    //      deletes the pending account graph and creates a fresh one
-    //      from the new submission, in the same transaction — and a real
-    //      verification code is sent to that inbox. Only the inbox owner
-    //      can verify it, so the squatter loses nothing they could use
-    //      and the victim gets their account. A VERIFIED email still
-    //      gets the neutral 202 with no email (no enumeration).
-    //   2. EXPIRY: unverified accounts older than 72h are pruned by the
-    //      daily scheduled prune (see lib/rate-limit-prune.ts).
-    //   3. FORGOT-PASSWORD: an unverified account gets a re-verification
-    //      code instead of a reset link (see below).
-    // Full deferral (no user/org rows until email proof) would need a
-    // pending-signup table — a new migration — which this follow-up
-    // deliberately does not add (Phase B migration baseline); the three
-    // measures above close the denial without one.
+    // Security audit 2026-12-21 (H2): re-registering an existing email
+    // must never replace the pending account's password, role,
+    // organisation or name — an unauthenticated caller who knows only
+    // the email could otherwise take over / re-role an unverified
+    // account before its owner verifies. For an UNVERIFIED address the
+    // only effect is re-sending the existing verification code to that
+    // inbox (rate-limited above, 60s cooldown inside); no stored field
+    // changes. For a VERIFIED address nothing is sent. Both answer the
+    // same neutral 202 as a fresh registration.
     const existing = await database
       .select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
       .from(users)
       .where(eq(users.email, input.email))
       .limit(1);
-    const squatted =
-      existing[0] && existing[0].emailVerifiedAt === null
-        ? existing[0]
-        : null;
-    if (existing.length && !squatted)
-      // Verified address: no account is created and no email is sent —
-      // the caller gets the same 202 as a new registration, so existence
-      // is not revealed.
-      return response.status(202).json(neutralRegistrationResponse(input.email));
+    if (existing.length) {
+      if (existing[0].emailVerifiedAt === null) {
+        try {
+          const otp = await resendVerificationOtp(
+            database,
+            existing[0].id,
+            60_000,
+          );
+          if (otp)
+            await getEmailProvider(brand).send({
+              to: input.email,
+              ...verificationEmail(brand, otp),
+            });
+        } catch {
+          // Neutral response either way; delivery failure must not
+          // distinguish an existing address from a new one.
+          logger.warn(
+            { statusCode: 503 },
+            "Re-registration verification email was not accepted",
+          );
+        }
+      }
+      return response
+        .status(202)
+        .json(neutralRegistrationResponse(input.email));
+    }
     const userId = randomUUID();
     const verification = issueEmailOtp(userId);
     const result = await database.transaction(async (tx) => {
-      if (squatted) {
-        // Delete the pending graph first: the user row, and the
-        // organisation / membership / society-or-professional profile /
-        // verification token / attestation rows cascade from it (the
-        // audit row for the original registration survives with a null
-        // actor). An unverified user cannot have created anything else
-        // — login requires isActive + emailVerifiedAt — so no
-        // restrict reference can block this delete.
-        await tx.delete(users).where(eq(users.id, squatted.id));
-      }
       const [user] = await tx
         .insert(users)
         .values({
@@ -686,11 +708,15 @@ router.post("/auth/register", async (request, response, next) => {
         role: identity.role,
       });
       if (identity.role === "SOCIETY")
-        await tx.insert(societies).values({ organizationId: organization.id });
+        await tx.insert(societies).values({
+          organizationId: organization.id,
+          marketplaceVisible: false,
+        });
       if (identity.role === "PROFESSIONAL" && identity.professionalType)
         await tx.insert(professionalProfiles).values({
           organizationId: organization.id,
           specialization: identity.professionalType,
+          marketplaceVisible: false,
         });
       await tx.insert(authTokens).values({
         userId: user.id,
@@ -707,19 +733,6 @@ router.post("/auth/register", async (request, response, next) => {
       });
       // Prompt J Run 3 (audit trail) — the registration and its audit row
       // commit together, so a created account is never unattributed.
-      // Prompt J Run 4 (N1): when this registration reclaimed a squatted
-      // unverified account, that deletion is audited too, in the same
-      // transaction — the squatted user id is the entity, the new user
-      // is the actor.
-      if (squatted) {
-        await writeAuditLog(tx, {
-          actorUserId: user.id,
-          action: "AUTH_UNVERIFIED_REGISTRATION_RECLAIMED",
-          entityType: "USER",
-          entityId: squatted.id,
-          metadata: { reason: "unverified-registration-reclaimed" },
-        });
-      }
       await writeAuditLog(tx, {
         actorUserId: user.id,
         action: "AUTH_REGISTER",
@@ -732,7 +745,9 @@ router.post("/auth/register", async (request, response, next) => {
     if (!result)
       // Lost a race with a concurrent registration of the same email:
       // same neutral 202 as an existing email, never a 409.
-      return response.status(202).json(neutralRegistrationResponse(input.email));
+      return response
+        .status(202)
+        .json(neutralRegistrationResponse(input.email));
     await getEmailProvider(brand).send({
       to: result.user.email,
       ...verificationEmail(brand, verification.otp),
@@ -752,9 +767,6 @@ router.post("/auth/verify-email", async (request, response, next) => {
     const input = verificationOtpSchema.parse(request.body);
     ensureEmailOtpConfigured();
     const database = requireDb();
-    // B1: per-account bucket charged after the OTP check, only on a wrong
-    // code — see recordFailedAuthAttempt below. Pre-check rejections
-    // (unknown email, already verified, no live token) consume nothing.
     await rateLimitAuthRequest(
       database,
       request,
@@ -762,6 +774,39 @@ router.post("/auth/verify-email", async (request, response, next) => {
       "VERIFY_EMAIL",
       "ip-only",
     );
+    // H1: charge the per-account bucket BEFORE the OTP comparison when
+    // a live code exists to check against (unknown email / already
+    // verified / no live or capped code consumes nothing). The
+    // transaction below re-checks usability under lock, including the
+    // per-token 5-attempt cap.
+    let attemptCount = 0;
+    {
+      const [pending] = await database
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, input.email), isNull(users.emailVerifiedAt)))
+        .limit(1);
+      if (pending) {
+        const [live] = await database
+          .select()
+          .from(authTokens)
+          .where(
+            and(
+              eq(authTokens.userId, pending.id),
+              eq(authTokens.purpose, "EMAIL_VERIFICATION"),
+              isNull(authTokens.usedAt),
+            ),
+          )
+          .orderBy(desc(authTokens.createdAt))
+          .limit(1);
+        if (live && isUsableAuthToken(live, "EMAIL_VERIFICATION"))
+          attemptCount = await chargeAuthAttemptBeforeCheck(
+            database,
+            input.email,
+            "VERIFY_EMAIL",
+          );
+      }
+    }
     const verified = await database.transaction(async (tx) => {
       // Issuance, verification and reset all acquire the user before token locks.
       const [user] = await tx
@@ -773,7 +818,8 @@ router.post("/auth/verify-email", async (request, response, next) => {
         .from(users)
         .where(eq(users.email, input.email))
         .for("update");
-      if (!user || user.emailVerifiedAt !== null) return { outcome: "invalid" as const };
+      if (!user || user.emailVerifiedAt !== null)
+        return { outcome: "invalid" as const };
       const [record] = await tx
         .select()
         .from(authTokens)
@@ -828,14 +874,9 @@ router.post("/auth/verify-email", async (request, response, next) => {
       return { outcome: "verified" as const, user };
     });
     if (verified.outcome === "wrong-otp") {
-      // B1: charge the failed attempt (throws 429 past the budget or the
-      // challenge threshold); otherwise the answer stays a plain 400.
-      await recordFailedAuthAttempt(
-        database,
-        request,
-        input.email,
-        "VERIFY_EMAIL",
-      );
+      // Already charged before the check (H1); the challenge hook may
+      // tighten this refusal, otherwise the answer stays a plain 400.
+      await assertChallengeAfterFailure(request, attemptCount);
       return response
         .status(400)
         .json({ error: "Verification code is incorrect or expired" });
@@ -844,7 +885,7 @@ router.post("/auth/verify-email", async (request, response, next) => {
       return response
         .status(400)
         .json({ error: "Verification code is incorrect or expired" });
-    // A correct code clears the failure count (B1): the owner's success
+    // A correct code clears the attempt bucket: the owner's success
     // resets whatever an attacker accumulated.
     await clearAuthFailuresBestEffort(database, "VERIFY_EMAIL", input.email);
     const verifiedUser = verified.user;
@@ -868,11 +909,12 @@ router.post("/auth/verify-email", async (request, response, next) => {
     // like a bad OTP, and must not expose SQL/schema details to the browser.
     // Keep unexpected application errors on the central error handler.
     const dbError = error as { code?: unknown; cause?: { code?: unknown } };
-    const code = typeof dbError?.code === "string"
-      ? dbError.code
-      : typeof dbError?.cause?.code === "string"
-        ? dbError.cause.code
-        : "";
+    const code =
+      typeof dbError?.code === "string"
+        ? dbError.code
+        : typeof dbError?.cause?.code === "string"
+          ? dbError.cause.code
+          : "";
     if (
       code.startsWith("08") || // PostgreSQL connection errors
       ["42P01", "42703", "3D000", "57P01", "57P02", "57P03"].includes(code)
@@ -882,7 +924,8 @@ router.post("/auth/verify-email", async (request, response, next) => {
         "Email verification is blocked by database readiness",
       );
       return response.status(503).json({
-        error: "Email verification is temporarily unavailable. Please try again later.",
+        error:
+          "Email verification is temporarily unavailable. Please try again later.",
         code: "VERIFICATION_TEMPORARILY_UNAVAILABLE",
       });
     }
@@ -1018,6 +1061,7 @@ router.post("/auth/forgot-password", async (request, response, next) => {
 
 router.post("/auth/reset-password", async (request, response, next) => {
   try {
+    if (rejectCrossSiteRequest(request, response)) return;
     const input = resetPasswordSchema.parse(request.body);
     const database = requireDb();
     await rateLimitResetPassword(database, request, input.token);
@@ -1042,11 +1086,24 @@ router.post("/auth/reset-password", async (request, response, next) => {
         .select({
           isActive: users.isActive,
           emailVerifiedAt: users.emailVerifiedAt,
+          email: users.email,
+          displayName: users.displayName,
         })
         .from(users)
         .where(eq(users.id, record.userId))
         .for("update");
       if (!user || !user.isActive || !user.emailVerifiedAt) return false;
+      // Context check (same rule as registration): a reset password
+      // built from the account's own email/name is guessable. Checked
+      // BEFORE the token is consumed, so the link stays usable for a
+      // compliant retry.
+      if (
+        isCommonOrPatternedPassword(input.password, {
+          email: user.email,
+          displayName: user.displayName,
+        })
+      )
+        return "PASSWORD_CONTEXT" as const;
       const changedAt = new Date();
       const updated = await tx
         .update(authTokens)
@@ -1091,6 +1148,8 @@ router.post("/auth/reset-password", async (request, response, next) => {
         );
       return true;
     });
+    if (changed === "PASSWORD_CONTEXT")
+      return response.status(400).json({ error: PASSWORD_POLICY_MESSAGE });
     if (!changed)
       return response
         .status(400)
@@ -1098,9 +1157,7 @@ router.post("/auth/reset-password", async (request, response, next) => {
     response.clearCookie("renova_session", {
       httpOnly: true,
       sameSite: "lax",
-      secure:
-      process.env.NODE_ENV === "production" ||
-      process.env.VERCEL_ENV === "production",
+      secure: sessionCookieSecure(),
       path: "/",
     });
     return response.json({
@@ -1118,11 +1175,13 @@ router.post("/auth/login", async (request, response, next) => {
     if (rejectCrossSiteRequest(request, response)) return;
     const input = loginSchema.parse(request.body);
     const database = requireDb();
-    // B1: only the per-IP bucket runs up front. The per-account bucket is
-    // charged after the password check, only on a real failure — counting
-    // every attempt up front let anyone who knew a victim's email lock
-    // the victim out of login.
-    await rateLimitAuthRequest(database, request, input.email, "LOGIN", "ip-only");
+    await rateLimitAuthRequest(
+      database,
+      request,
+      input.email,
+      "LOGIN",
+      "ip-only",
+    );
     const rows = await database
       .select({
         user: users,
@@ -1143,14 +1202,22 @@ router.post("/auth/login", async (request, response, next) => {
       )
       .limit(1);
     const row = rows[0];
-    if (!row || !verifyPassword(input.password, row.user.passwordHash)) {
-      // Only a real account whose password was checked and failed is
-      // charged. An unknown email (or an inactive / unverified account)
-      // consumes nothing — there is no credential to fail against, and
-      // charging it would let an attacker fill buckets for addresses
-      // that do not exist yet.
+    // H1: charge the per-account bucket before comparing the password
+    // (only for a real, eligible account — unknown addresses mint no
+    // buckets). Refuses with 429 once the budget is spent.
+    const attemptCount = row
+      ? await chargeAuthAttemptBeforeCheck(database, input.email, "LOGIN")
+      : 0;
+    // Enumeration timing: an ineligible address (unknown, inactive or
+    // unverified) must cost the same scrypt work as a wrong password
+    // for a real account, or response time alone reveals which emails
+    // have accounts. The per-IP LOGIN bucket bounds the CPU this adds.
+    const passwordMatches = row
+      ? verifyPassword(input.password, row.user.passwordHash)
+      : verifyPasswordDummy(input.password);
+    if (!row || !passwordMatches) {
       if (row) {
-        await recordFailedAuthAttempt(database, request, input.email, "LOGIN");
+        await assertChallengeAfterFailure(request, attemptCount);
         // Prompt J Run 3 (audit trail) — a failed login against a real
         // account is attributable; unknown emails write nothing, so a
         // stranger cannot mint audit rows for addresses that do not exist.
@@ -1165,9 +1232,8 @@ router.post("/auth/login", async (request, response, next) => {
         .status(401)
         .json({ error: "Email or password is incorrect" });
     }
-    // A correct password always succeeds, whatever the failure count —
-    // and it clears the count, so an attacker's accumulated failures do
-    // not linger after the owner signs in.
+    // Success clears the attempt bucket, so an attacker's accumulated
+    // charges do not linger after the owner signs in.
     await clearAuthFailuresBestEffort(database, "LOGIN", input.email);
     // Prompt J Run 3 (scrypt) — a hash made at the old N=2^14 cost is
     // re-hashed at the current N=2^17 cost on this successful login, so
@@ -1182,7 +1248,13 @@ router.post("/auth/login", async (request, response, next) => {
             passwordHash: hashPassword(input.password),
             updatedAt: new Date(),
           })
-          .where(eq(users.id, row.user.id));
+          .where(
+            and(
+              eq(users.id, row.user.id),
+              eq(users.passwordHash, row.user.passwordHash),
+              eq(users.credentialVersion, row.user.credentialVersion),
+            ),
+          );
       } catch (error) {
         logger.warn(
           { operation: "rehash-password", userId: row.user.id, error },
@@ -1216,6 +1288,7 @@ router.post("/auth/login", async (request, response, next) => {
 
 router.post("/auth/logout", async (request, response, next) => {
   try {
+    if (rejectCrossSiteRequest(request, response)) return;
     await clearSession(request, response);
     return response.status(204).send();
   } catch (error) {
@@ -1227,13 +1300,13 @@ router.post("/auth/logout", async (request, response, next) => {
 // Requires the current password, bumps credentialVersion and revokes
 // every session (including the one making the request), so a password
 // change made after a suspected theft signs every device out — the user
-// signs in again with the new password. A wrong current password is
-// charged to the per-account failure bucket exactly like a wrong login
-// password (Task 7), so a stolen session cannot be used to brute-force
-// the current password; a correct current password always succeeds,
-// whatever the failure count.
+// signs in again with the new password. The per-account bucket is
+// charged before the current-password check (H1), so a stolen session
+// cannot be used to brute-force it. A successful change also revokes
+// every outstanding PASSWORD_RESET token (M2).
 router.post("/auth/change-password", async (request, response, next) => {
   try {
+    if (rejectCrossSiteRequest(request, response)) return;
     const auth = await readSession(request);
     if (!auth)
       return response.status(401).json({ error: "Authentication required" });
@@ -1247,37 +1320,57 @@ router.post("/auth/change-password", async (request, response, next) => {
       "ip-only",
     );
     const [user] = await database
-      .select({ id: users.id, passwordHash: users.passwordHash })
+      .select({
+        id: users.id,
+        passwordHash: users.passwordHash,
+        credentialVersion: users.credentialVersion,
+      })
       .from(users)
       .where(eq(users.id, auth.userId))
       .limit(1);
-    if (!user || !verifyPassword(input.currentPassword, user.passwordHash)) {
-      if (user)
-        await recordFailedAuthAttempt(
+    const attemptCount = user
+      ? await chargeAuthAttemptBeforeCheck(
           database,
-          request,
           auth.email,
           "CHANGE_PASSWORD",
-        );
+        )
+      : 0;
+    if (!user || !verifyPassword(input.currentPassword, user.passwordHash)) {
+      if (user) await assertChallengeAfterFailure(request, attemptCount);
       return response
         .status(401)
         .json({ error: "Current password is incorrect" });
     }
-    await clearAuthFailuresBestEffort(
-      database,
-      "CHANGE_PASSWORD",
-      auth.email,
-    );
+    // Context check (same rule as registration/reset): the new
+    // password must not be built from the account's own email/name.
+    if (
+      isCommonOrPatternedPassword(input.password, {
+        email: auth.email,
+        displayName: auth.displayName,
+      })
+    )
+      return response.status(400).json({ error: PASSWORD_POLICY_MESSAGE });
+    await clearAuthFailuresBestEffort(database, "CHANGE_PASSWORD", auth.email);
     const changedAt = new Date();
-    await database.transaction(async (tx) => {
-      await tx
+    const changed = await database.transaction(async (tx) => {
+      // M3: conditional on the hash + credentialVersion just verified,
+      // so a concurrent credential change cannot be overwritten.
+      const updated = await tx
         .update(users)
         .set({
           passwordHash: hashPassword(input.password),
           credentialVersion: sql`${users.credentialVersion} + 1`,
           updatedAt: changedAt,
         })
-        .where(eq(users.id, auth.userId));
+        .where(
+          and(
+            eq(users.id, auth.userId),
+            eq(users.passwordHash, user.passwordHash),
+            eq(users.credentialVersion, user.credentialVersion),
+          ),
+        )
+        .returning({ id: users.id });
+      if (!updated.length) return false;
       // Prompt J Run 3 (audit trail) — the password change and its audit
       // row commit together, so a change is never unattributed.
       await writeAuditLog(tx, {
@@ -1286,10 +1379,24 @@ router.post("/auth/change-password", async (request, response, next) => {
         entityType: "USER",
         entityId: auth.userId,
       });
+      await tx.delete(authSessions).where(eq(authSessions.userId, auth.userId));
+      // M2: outstanding reset links must not survive a password change.
       await tx
-        .delete(authSessions)
-        .where(eq(authSessions.userId, auth.userId));
+        .update(authTokens)
+        .set({ usedAt: changedAt })
+        .where(
+          and(
+            eq(authTokens.userId, auth.userId),
+            eq(authTokens.purpose, "PASSWORD_RESET"),
+            isNull(authTokens.usedAt),
+          ),
+        );
+      return true;
     });
+    if (!changed)
+      return response
+        .status(409)
+        .json({ error: "Password was changed concurrently; sign in again" });
     await clearSession(request, response);
     return response.json({
       message: "Password changed. Sign in with your new password.",
@@ -1327,6 +1434,7 @@ router.get("/auth/sessions", async (request, response, next) => {
 // sessions. A single-session logout stays on /auth/logout.
 router.post("/auth/sessions/revoke-all", async (request, response, next) => {
   try {
+    if (rejectCrossSiteRequest(request, response)) return;
     const auth = await readSession(request);
     if (!auth)
       return response.status(401).json({ error: "Authentication required" });

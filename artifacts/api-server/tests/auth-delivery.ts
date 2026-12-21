@@ -239,7 +239,33 @@ export async function testAuthDelivery(origin: string): Promise<number> {
       },
       true,
     );
-    assert.equal(injected.status, 202);
+    // Strict schemas (2026-12-21): smuggled role fields reject the
+    // whole registration and create nothing.
+    assert.equal(injected.status, 400);
+    checks++;
+    assert.equal(
+      (
+        await db
+          .select()
+          .from(users)
+          .where(eq(users.email, injectedEmail))
+      ).length,
+      0,
+    );
+    checks++;
+    const clean = await request(
+      "/auth/register",
+      {
+        email: injectedEmail,
+        password: "test-password-valid",
+        displayName: "TEST ONLY injected admin",
+        participantType: "SOCIETY",
+        organizationName: "TEST ONLY injected admin",
+        ageAttestation: true,
+      },
+      true,
+    );
+    assert.equal(clean.status, 202);
     checks++;
     const injectedToken = deliveredToken(injectedEmail, "verify");
     assert.equal(
@@ -544,12 +570,10 @@ export async function testAuthDelivery(origin: string): Promise<number> {
       [400, 400, 400, 400, 400, 400],
     );
     checks++;
-    // Prompt J Run 4 (N2): wrong OTP guesses no longer burn the live
-    // code. The counter still increments on every wrong guess (audit
-    // visibility) — it simply no longer gates usability, so six wrong
-    // guesses leave failedAttempts at 6 and the correct code still
-    // verifies. Guessing is bounded by the VERIFY_EMAIL rate limiters,
-    // not by this counter.
+    // H1: five wrong guesses invalidate the code; the sixth attempt
+    // finds no usable code, so the counter stops at 5 and even the
+    // correct code is refused (recovery is the rate-limited resend,
+    // which rotates a fresh code).
     assert.equal(
       (
         await db
@@ -557,7 +581,7 @@ export async function testAuthDelivery(origin: string): Promise<number> {
           .from(authTokens)
           .where(eq(authTokens.userId, attemptUser.id))
       )[0].failedAttempts,
-      6,
+      5,
     );
     checks++;
     assert.equal(
@@ -567,8 +591,8 @@ export async function testAuthDelivery(origin: string): Promise<number> {
           otp: issued.otp,
         })
       ).status,
-      200,
-      "the live code still verifies after six wrong guesses",
+      400,
+      "the capped code no longer verifies",
     );
     checks++;
     await db.delete(authTokens).where(eq(authTokens.userId, attemptUser.id));

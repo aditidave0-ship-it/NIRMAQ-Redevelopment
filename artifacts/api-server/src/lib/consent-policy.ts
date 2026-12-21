@@ -33,7 +33,7 @@ export function assertConsentPurpose(
   purpose: string,
 ): asserts purpose is ConsentPurpose {
   if (!(CONSENT_PURPOSES as readonly string[]).includes(purpose))
-    badRequest(`Unknown consent purpose: ${purpose}`);
+    badRequest("Unknown consent purpose");
 }
 
 // The consent event recorded when an enquiry is accepted. Written in the
@@ -106,8 +106,7 @@ export function analyticsConsentEvent(subject: {
     purpose: "ANALYTICS" as const,
     consentVersion: CONSENT_VERSION,
     action: (subject.choice === "granted" ? "GIVEN" : "WITHDRAWN") as
-      | "GIVEN"
-      | "WITHDRAWN",
+      "GIVEN" | "WITHDRAWN",
     actor: "SUBJECT",
     metadata: {
       recordedVia: "analytics-consent-api",

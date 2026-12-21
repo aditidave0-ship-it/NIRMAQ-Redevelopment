@@ -47,33 +47,48 @@ test("requirements cannot be submitted without the enquiry consent", () => {
   );
 });
 
-test("submission calls only the existing API and requires a persisted reference", async () => {
+test("submission delivers via Web3Forms and returns the enquiry reference", async () => {
   let requestUrl = "";
   let requestInit;
   const reference = await sendRequirementEnquiry(details, async (url, init) => {
     requestUrl = url;
     requestInit = init;
-    return new Response(JSON.stringify({ reference: "ENQ-TEST-1" }), {
-      status: 201,
+    return new Response(JSON.stringify({ success: true }), {
+      status: 200,
       headers: { "content-type": "application/json" },
     });
   });
-  assert.equal(requestUrl, "/api/enquiries");
+  assert.equal(requestUrl, "https://api.web3forms.com/submit");
   assert.equal(requestInit.method, "POST");
-  assert.equal(requestInit.credentials, "same-origin");
-  assert.equal(reference, "ENQ-TEST-1");
+  const body = JSON.parse(requestInit.body);
+  assert.equal(body.botcheck, false);
+  assert.equal(body.replyto, "test@example.com");
+  assert.match(reference, /^REQ-\d{4}-[A-Z0-9]{6}$/);
+  assert.ok(body.subject.includes(reference));
 });
 
-test("failed API response rejects instead of reporting local success", async () => {
+test("honeypot value is passed through as botcheck", async () => {
+  let body;
+  await sendRequirementEnquiry(
+    { ...details, website: "https://spam.example" },
+    async (url, init) => {
+      body = JSON.parse(init.body);
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    },
+  );
+  assert.equal(body.botcheck, true);
+});
+
+test("failed delivery rejects instead of reporting local success", async () => {
   await assert.rejects(
     sendRequirementEnquiry(
       details,
       async () =>
-        new Response(JSON.stringify({ error: "Database unavailable" }), {
+        new Response(JSON.stringify({ success: false, message: "Delivery unavailable" }), {
           status: 503,
           headers: { "content-type": "application/json" },
         }),
     ),
-    /Database unavailable/,
+    /Delivery unavailable/,
   );
 });

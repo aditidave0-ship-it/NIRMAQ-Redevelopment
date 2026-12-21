@@ -40,33 +40,87 @@ router.get("/healthz", (_req, res) => {
   res.json(data);
 });
 
+// Security audit 2026-12-21 (H5): readiness was ~25 queries per probe
+// with no cache, so unauthenticated probing amplified into DB load.
+// Now: ONE information_schema query covering every required column,
+// and the result (ready or not) is cached for 30s with single-flight
+// coalescing, so probe floods cost at most one query per 30s per
+// instance. Semantics are unchanged: ready only when the DB answers
+// and every required column exists.
+export const READINESS_CACHE_MS = 30_000;
+let readinessCache: { at: number; ready: boolean } | null = null;
+let readinessInFlight: Promise<boolean> | null = null;
+
+export function resetReadinessCacheForTests(): void {
+  readinessCache = null;
+  readinessInFlight = null;
+}
+
+async function probeReadiness(): Promise<boolean> {
+  const database = requireDb();
+  const pairs = sql.join(
+    requiredSchemaColumns.map(
+      ([table, column]) => sql`(${table}, ${column})`,
+    ),
+    sql`, `,
+  );
+  const result = await database.execute(
+    sql`select count(*)::int as found from information_schema.columns
+        where table_schema = current_schema()
+          and (table_name, column_name) in (${pairs})`,
+  );
+  const rows = (
+    Array.isArray(result)
+      ? result
+      : ((result as { rows?: unknown[] }).rows ?? [])
+  ) as Array<{ found?: unknown }>;
+  return Number(rows[0]?.found ?? 0) >= requiredSchemaColumns.length;
+}
+
+export async function checkReadiness(
+  now = Date.now(),
+): Promise<{ ready: boolean; fresh: boolean }> {
+  if (readinessCache && now - readinessCache.at < READINESS_CACHE_MS)
+    return { ready: readinessCache.ready, fresh: false };
+  if (!readinessInFlight) {
+    readinessInFlight = probeReadiness()
+      .then((ready) => {
+        readinessCache = { at: Date.now(), ready };
+        return ready;
+      })
+      .catch((error: unknown) => {
+        readinessCache = { at: Date.now(), ready: false };
+        logger.warn(
+          { errName: (error as Error)?.name },
+          "Readiness check failed; database is not ready",
+        );
+        return false;
+      })
+      .finally(() => {
+        readinessInFlight = null;
+      });
+  }
+  return { ready: await readinessInFlight, fresh: true };
+}
+
 router.get("/readyz", async (_req, res) => {
-  try {
-    const database = requireDb();
-    await Promise.all(
-      requiredSchemaColumns.map(([table, column]) =>
-        database.execute(
-          sql`select ${sql.identifier(column)} from ${sql.identifier(table)} limit 0`,
-        ),
-      ),
-    );
+  const { ready, fresh } = await checkReadiness();
+  if (ready) {
     res.json({ status: "ready" });
-  } catch (error) {
-    logger.warn(
-      { errName: (error as Error)?.name },
-      "Readiness check failed; database is not ready",
-    );
+    return;
+  }
+  if (fresh) {
     // Optional owner alert webhook, default OFF and throttled per
-    // instance (lib/alerts.ts). Awaited only on this already-failing
-    // path and time-bounded there; it never throws into the probe.
+    // instance (lib/alerts.ts). Awaited only on a fresh failing probe
+    // and time-bounded there; it never throws into the probe.
     await sendOperationalAlert("readyz_failed", {
       check: "readyz",
       status: 503,
     });
-    res
-      .status(503)
-      .json({ status: "unavailable", error: "Database is not ready" });
   }
+  res
+    .status(503)
+    .json({ status: "unavailable", error: "Database is not ready" });
 });
 
 export default router;

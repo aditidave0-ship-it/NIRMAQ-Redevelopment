@@ -145,13 +145,34 @@ export function rateLimitWindowStart(now: Date, windowMs: number): Date {
 // Single construction site for the 429 refusal, so every limiter answers
 // with the same generic body ("Too many requests. Please try again later.")
 // and no limiter invents its own wording.
-export function tooManyRequestsError(): Error & {
+export type RateLimitedError = Error & {
   status: number;
   code: string;
-} {
+  retryAfterSeconds: number;
+};
+
+// Seconds until the current fixed window rolls over — the honest
+// Retry-After for a bucket refusal. Bounded to [1, window].
+export function retryAfterSecondsForWindow(
+  policy: AuthRateLimitPolicy,
+  now = new Date(),
+): number {
+  const windowEnd =
+    rateLimitWindowStart(now, policy.windowMs).getTime() + policy.windowMs;
+  return Math.min(
+    Math.ceil(policy.windowMs / 1000),
+    Math.max(1, Math.ceil((windowEnd - now.getTime()) / 1000)),
+  );
+}
+
+export function tooManyRequestsError(retryAfterSeconds = 60): RateLimitedError {
   const error = new Error("Too many requests. Please try again later.");
-  Object.assign(error, { status: 429, code: "RATE_LIMITED" });
-  return error as Error & { status: number; code: string };
+  Object.assign(error, {
+    status: 429,
+    code: "RATE_LIMITED",
+    retryAfterSeconds: Math.max(1, Math.trunc(retryAfterSeconds)),
+  });
+  return error as RateLimitedError;
 }
 
 export async function enforceAuthRateLimit(
@@ -169,7 +190,7 @@ export async function enforceAuthRateLimit(
     now,
   );
   if (requestCount > policy.limit) {
-    throw tooManyRequestsError();
+    throw tooManyRequestsError(retryAfterSecondsForWindow(policy, now));
   }
 }
 
@@ -238,6 +259,29 @@ async function incrementAuthRateLimit(
 // so the bucket there is the email-flood protection, and the B1 harm for
 // them is closed differently — a resend re-sends the live code instead of
 // rotating it, and a forgot keeps the live reset link valid.
+// Security audit 2026-12-21 (H1): charge the per-account bucket BEFORE
+// the credential check, so parallel guesses are all counted and the
+// budget is enforced before any password/OTP comparison runs. Callers
+// clear the bucket on success (clearAuthFailures), so a legitimate
+// sign-in does not consume it; once the budget is spent, further
+// attempts are refused (429) until the window passes. Same bucket and
+// subject as recordAuthFailure — only the timing changes.
+export async function chargeAuthAttempt(
+  database: AppDb,
+  action: AuthRateLimitAction,
+  email: string,
+  policy: AuthRateLimitPolicy,
+  now = new Date(),
+): Promise<number> {
+  return incrementAuthRateLimit(
+    database,
+    action,
+    authRateLimitSubject("account", email),
+    policy,
+    now,
+  );
+}
+
 export async function recordAuthFailure(
   database: AppDb,
   action: AuthRateLimitAction,
@@ -270,10 +314,7 @@ export async function clearAuthFailures(
     .where(
       and(
         eq(authRateLimits.action, action),
-        eq(
-          authRateLimits.subjectHash,
-          authRateLimitSubject("account", email),
-        ),
+        eq(authRateLimits.subjectHash, authRateLimitSubject("account", email)),
         eq(
           authRateLimits.windowStartedAt,
           rateLimitWindowStart(now, policy.windowMs),

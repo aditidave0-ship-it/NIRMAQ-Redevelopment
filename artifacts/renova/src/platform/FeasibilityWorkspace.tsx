@@ -9,6 +9,18 @@ import {
 } from "react";
 import { ArrowRight, CheckCircle2, FileText, Upload } from "lucide-react";
 import { Link } from "wouter";
+import {
+  DOCUMENT_EXTENSIONS,
+  DOCUMENT_MIME_TYPES,
+  MAX_UPLOAD_BYTES,
+  PHONE_PATTERN,
+  PIN_CODE_PATTERN,
+  validateEmailField,
+  validateFileSelection,
+  validateNumericField,
+  validatePhoneField,
+  validateTextField,
+} from "../lib/validation";
 
 type Status =
   | "DRAFT"
@@ -102,6 +114,39 @@ const emptyForm: Record<string, string> = {
   ),
 };
 
+/** Caps/types matching the feasibility API schema, by field name. */
+function fieldAttributes(name: string) {
+  const numeric = { min: 0, max: 1_000_000, step: 1, inputMode: "numeric" as const };
+  switch (name) {
+    case "societyName":
+      return { minLength: 2, maxLength: 220, autoComplete: "organization" };
+    case "locality":
+      return { minLength: 2, maxLength: 180 };
+    case "city":
+      return { minLength: 2, maxLength: 120, autoComplete: "address-level2" };
+    case "pinCode":
+      return { minLength: 6, maxLength: 6, pattern: PIN_CODE_PATTERN, inputMode: "numeric" as const, autoComplete: "postal-code" };
+    case "contactPerson":
+      return { minLength: 2, maxLength: 160, autoComplete: "name" };
+    case "contactEmail":
+      return { maxLength: 320, autoComplete: "email" };
+    case "contactPhone":
+      return { minLength: 10, maxLength: 40, pattern: PHONE_PATTERN, inputMode: "tel" as const, autoComplete: "tel" };
+    case "numberBuildings":
+    case "numberWings":
+    case "residentialUnits":
+    case "commercialUnits":
+    case "approximateBuildingAge":
+      return numeric;
+    case "plotArea":
+    case "existingFloors":
+    case "roadWidth":
+      return { maxLength: 160 };
+    default:
+      return { maxLength: 4000 };
+  }
+}
+
 function InputField({
   label,
   name,
@@ -130,8 +175,9 @@ function InputField({
         value={value}
         onChange={(event) => onChange(name, event.target.value)}
         required={required}
-        type={type}
+        type={name === "contactPhone" ? "tel" : type}
         disabled={disabled}
+        {...fieldAttributes(name)}
       />
     </label>
   );
@@ -159,6 +205,15 @@ function TextField({
         value={value}
         onChange={(event) => onChange(name, event.target.value)}
         disabled={disabled}
+        required={name === "propertyAddress"}
+        minLength={name === "propertyAddress" ? 5 : undefined}
+        maxLength={
+          name === "propertyAddress"
+            ? 2000
+            : ["existingBuiltUpInformation", "reservationsRestrictions", "otherPropertyInformation"].includes(name)
+              ? 4000
+              : 2000
+        }
       />
     </label>
   );
@@ -321,6 +376,38 @@ export function SocietyFeasibility() {
   };
 
   async function save(submit: boolean) {
+    // Client validation matching the feasibility API schema.
+    const saveError =
+      validateTextField(form.societyName, { label: "society name", min: 2, max: 220, required: true }) ??
+      validateTextField(form.propertyAddress, { label: "property address", min: 5, max: 2000, required: true, multiline: true }) ??
+      validateTextField(form.locality, { label: "locality", min: 2, max: 180, required: true }) ??
+      validateTextField(form.city, { label: "city", min: 2, max: 120, required: true }) ??
+      (/^\d{6}$/.test(form.pinCode.trim()) ? null : "Please enter a valid 6-digit PIN code.") ??
+      validateTextField(form.contactPerson, { label: "contact person", min: 2, max: 160, required: true }) ??
+      validateEmailField(form.contactEmail, "contact email address") ??
+      validatePhoneField(form.contactPhone, "contact phone number") ??
+      ["numberBuildings", "numberWings", "residentialUnits", "commercialUnits", "approximateBuildingAge"]
+        .map((name) =>
+          unknownFields.includes(name)
+            ? null
+            : validateNumericField(form[name], { label: name.replace(/([A-Z])/g, " $1").toLowerCase(), min: 0, max: 1_000_000, integer: true }),
+        )
+        .find(Boolean) ??
+      [...technicalFields, ...regulatoryFields]
+        .map(([name, label]) =>
+          unknownFields.includes(name)
+            ? null
+            : validateTextField(form[name], {
+                label: label.toLowerCase(),
+                max: ["plotArea", "existingFloors", "roadWidth"].includes(name) ? 160 : 4000,
+                multiline: true,
+              }),
+        )
+        .find(Boolean);
+    if (saveError) {
+      setError(saveError);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -365,6 +452,16 @@ export function SocietyFeasibility() {
     const category = String(data.get("category") ?? "OTHER");
     if (!(file instanceof File) || !file.size)
       return setError("Choose a document first.");
+    const fileError = validateFileSelection([file], {
+      label: "document",
+      extensions: DOCUMENT_EXTENSIONS,
+      mimeTypes: DOCUMENT_MIME_TYPES,
+      maxBytes: MAX_UPLOAD_BYTES,
+      maxCount: 1,
+    });
+    if (fileError) return setError(fileError);
+    if (!["PROPERTY_CARD", "APPROVED_PLAN", "CONVEYANCE", "CTS_SURVEY", "OTHER"].includes(category))
+      return setError("Please choose a document type.");
     setBusy(true);
     setError("");
     try {
@@ -632,7 +729,7 @@ export function SocietyFeasibility() {
                     <form onSubmit={uploadDocument}>
                       <label className="live-field">
                         <span>Document type</span>
-                        <select name="category">
+                        <select name="category" required>
                           <option value="PROPERTY_CARD">Property card</option>
                           <option value="APPROVED_PLAN">Approved plan</option>
                           <option value="CONVEYANCE">Conveyance</option>
@@ -647,7 +744,8 @@ export function SocietyFeasibility() {
                         <input
                           type="file"
                           name="document"
-                          accept="application/pdf,image/jpeg,image/png"
+                          required
+                          accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
                         />
                       </label>
                       <button
@@ -870,6 +968,14 @@ export function AdminFeasibility() {
     event.preventDefault();
     if (!active) return;
     const data = new FormData(event.currentTarget);
+    const statusError =
+      validateTextField(String(data.get("missingInformation") ?? ""), { label: "information required", max: 4000, multiline: true }) ??
+      validateTextField(String(data.get("note") ?? ""), { label: "review note", max: 4000, multiline: true }) ??
+      (data.get("status") === "MORE_INFORMATION_REQUIRED" &&
+      String(data.get("missingInformation") ?? "").trim().length < 2
+        ? "Please say what information is required for that status."
+        : null);
+    if (statusError) return setError(statusError);
     setBusy(true);
     try {
       setActive(
@@ -903,6 +1009,24 @@ export function AdminFeasibility() {
     const body = Object.fromEntries(
       assessmentFields.map((field) => [field, data.get(field) || null]),
     );
+    const assumptions = String(data.get("assumptions") || "")
+      .split("\n")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const assessmentError =
+      assessmentFields
+        .map((field) =>
+          validateTextField(String(data.get(field) ?? ""), {
+            label: field.replace(/([A-Z])/g, " $1").toLowerCase(),
+            max: 8000,
+            multiline: true,
+          }),
+        )
+        .find(Boolean) ??
+      (assumptions.length > 100 || assumptions.some((item) => item.length < 2 || item.length > 4000)
+        ? "Assumptions allow at most 100 lines of 2–4000 characters."
+        : null);
+    if (assessmentError) return setError(assessmentError);
     setBusy(true);
     try {
       setActive(
@@ -913,10 +1037,7 @@ export function AdminFeasibility() {
               method: "PUT",
               body: JSON.stringify({
                 ...body,
-                assumptions: String(data.get("assumptions") || "")
-                  .split("\n")
-                  .map((item) => item.trim())
-                  .filter(Boolean),
+                assumptions,
                 documentsReviewed: active.documents.map((item) => item.id),
                 assessmentDate: new Date().toISOString(),
               }),
@@ -1003,7 +1124,7 @@ export function AdminFeasibility() {
             <form className="live-form" onSubmit={changeStatus}>
               <label className="live-field">
                 <span>Status</span>
-                <select name="status" defaultValue={active.status}>
+                <select name="status" required defaultValue={active.status}>
                   <option value="IN_REVIEW">In review</option>
                   <option value="MORE_INFORMATION_REQUIRED">
                     More information required
@@ -1016,12 +1137,13 @@ export function AdminFeasibility() {
                 <textarea
                   name="missingInformation"
                   rows={3}
+                  maxLength={4000}
                   defaultValue={active.missingInformation ?? ""}
                 />
               </label>
               <label className="live-field">
                 <span>Review note</span>
-                <textarea name="note" rows={2} />
+                <textarea name="note" rows={2} maxLength={4000} />
               </label>
               <button className="live-primary" disabled={busy}>
                 Update status
@@ -1037,6 +1159,7 @@ export function AdminFeasibility() {
                   <textarea
                     name={field}
                     rows={2}
+                    maxLength={8000}
                     defaultValue={String(active.assessment?.[field] ?? "")}
                   />
                 </label>
@@ -1046,6 +1169,7 @@ export function AdminFeasibility() {
                 <textarea
                   name="assumptions"
                   rows={4}
+                  maxLength={200000}
                   defaultValue={(active.assessment?.assumptions ?? []).join(
                     "\n",
                   )}

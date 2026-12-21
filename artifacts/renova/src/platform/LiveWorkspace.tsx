@@ -40,6 +40,14 @@ import {
   type AdminEnquiry,
   type EnquiryHistoryEntry,
 } from "./admin-enquiries";
+import {
+  PHONE_PATTERN,
+  validateEmailField,
+  validateHttpsUrlField,
+  validateNumericField,
+  validatePhoneField,
+  validateTextField,
+} from "../lib/validation";
 import "./workspace-experience.css";
 import "./live-workspace.css";
 
@@ -193,18 +201,50 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
   const [adultConfirmed, setAdultConfirmed] = useState(false);
 
   const [verificationEmailAddress, setVerificationEmailAddress] = useState("");
+  // Strip link tokens (password-reset and legacy verification) from
+  // the URL fragment as soon as they are read into state, so the
+  // secret does not linger in the address bar, browser history, or a
+  // copied/shared link. The reset token is submitted from state only.
+  useEffect(() => {
+    if (window.location.hash)
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
+    // Mount only: the tokens were captured by the state initializer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (!verificationToken) return;
     setNotice(
       "Verification now uses a six-digit email code. Request a new code below.",
     );
-    window.history.replaceState(null, "", window.location.pathname);
     setLinkTokens((current) => ({ ...current, verificationToken: null }));
   }, [verificationToken]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return; // prevent double submit
     const form = new FormData(event.currentTarget);
+    if (mode !== "reset") {
+      const emailError = validateEmailField(String(form.get("email") ?? ""));
+      if (emailError) {
+        setError(emailError);
+        return;
+      }
+    }
+    if (mode === "otp" && !/^\d{6}$/.test(String(form.get("otp") ?? ""))) {
+      setError("Please enter the six-digit code from your email.");
+      return;
+    }
+    if (
+      (mode === "register" || mode === "reset") &&
+      String(form.get("password") ?? "").length < 12
+    ) {
+      setError("Please choose a password of at least 12 characters.");
+      return;
+    }
     if (mode === "register" && !adultConfirmed) {
       setError("Confirm that you are 18 or older to continue.");
       return;
@@ -283,7 +323,11 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
         });
         setNotice(result.message);
         setMode("login");
-        window.history.replaceState(null, "", window.location.pathname);
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
         setLinkTokens({ verificationToken: null, resetToken: null });
       }
     } catch (cause) {
@@ -417,7 +461,7 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
               />
             </Field>
             <Field label="Location">
-              <input name="location" maxLength={160} placeholder="Mumbai" />
+              <input name="location" maxLength={160} placeholder="Mumbai"  autoComplete="address-level2" />
             </Field>
             <label className="live-check">
               <input
@@ -443,7 +487,7 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
               required
               autoComplete="email"
               defaultValue={verificationEmailAddress}
-            />
+             maxLength={320} />
           </Field>
         )}
         {mode === "otp" && (
@@ -465,7 +509,7 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
             <input
               name="password"
               type="password"
-              minLength={mode === "login" ? 1 : 8}
+              minLength={mode === "login" ? 1 : 12}
               maxLength={128}
               required
               autoComplete={
@@ -483,7 +527,7 @@ function AccountForm({ onSignedIn }: { onSignedIn: (user: Account) => void }) {
             <input
               name="confirmPassword"
               type="password"
-              minLength={8}
+              minLength={12}
               maxLength={128}
               required
               autoComplete="new-password"
@@ -690,6 +734,64 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   services: parseList(form.get("services")),
                 }),
           };
+    // Client validation matching the profile API caps/formats —
+    // https-only URLs, valid emails/phones, numeric ranges, list caps.
+    const text = (name: string) => String(form.get(name) ?? "");
+    const profileError =
+      validateTextField(text("organizationName"), { label: "organization name", min: 2, max: 220, required: true }) ??
+      validateTextField(text("location"), { label: "location", max: 160 }) ??
+      validateTextField(text("description"), { label: "description", max: 5000, multiline: true }) ??
+      (role === "SOCIETY"
+        ? validateTextField(text("city"), { label: "city", min: 2, max: 120, required: true }) ??
+          validateTextField(text("address"), { label: "address", max: 1000, multiline: true }) ??
+          validateTextField(text("contactName"), { label: "contact name", max: 160 }) ??
+          (text("contactEmail").trim() ? validateEmailField(text("contactEmail"), "contact email address") : null) ??
+          (text("contactPhone").trim() ? validatePhoneField(text("contactPhone"), "contact phone number") : null) ??
+          validateNumericField(text("numberBuildings"), { label: "the number of buildings", min: 1, max: 1000, integer: true }) ??
+          validateNumericField(text("numberWings"), { label: "the number of wings", min: 1, max: 5000, integer: true }) ??
+          validateNumericField(text("unitCount"), { label: "the unit count", min: 1, max: 100_000, integer: true }) ??
+          validateNumericField(text("memberCount"), { label: "the member count", min: 1, max: 100_000, integer: true }) ??
+          validateNumericField(text("buildingAge"), { label: "the building age", min: 0, max: 300, integer: true }) ??
+          validateTextField(text("propertyType"), { label: "property type", max: 120 }) ??
+          validateTextField(text("landArea"), { label: "land / site area", max: 120 }) ??
+          validateTextField(text("redevelopmentStatus"), { label: "redevelopment status", max: 120 })
+        : validateHttpsUrlField(text("website"), { label: "website", max: 500 }) ??
+          validateHttpsUrlField(text("logoUrl"), { label: "logo URL", max: 1000 }) ??
+          (text("publicEmail").trim() ? validateEmailField(text("publicEmail"), "public email address") : null) ??
+          (text("publicPhone").trim() ? validatePhoneField(text("publicPhone"), "public phone number") : null) ??
+          validateTextField(text("officeLocation"), { label: "office location", max: 220 }) ??
+          validateTextField(text("teamInformation"), { label: "team information", max: 5000, multiline: true }) ??
+          ["areasServed", "locationsServed", "services", "specializations"]
+            .map((name) =>
+              parseList(form.get(name)).length > 30 ||
+              parseList(form.get(name)).some((item) => item.length > 160)
+                ? "Each comma-separated list allows at most 30 entries of 160 characters."
+                : null,
+            )
+            .find(Boolean) ??
+          (portfolio.length > 30 ||
+          portfolio.some(
+            (item) =>
+              (item.title.trim() && item.title.trim().length < 2) ||
+              item.title.length > 220 ||
+              (item.location ?? "").length > 180 ||
+              (item.description ?? "").length > 2000,
+          )
+            ? "Portfolio entries need a title of 2–220 characters (location up to 180, description up to 2000, at most 30 entries)."
+            : null) ??
+          (credentials.length > 30 ||
+          credentials.some(
+            (item) =>
+              (item.name.trim() && item.name.trim().length < 2) ||
+              item.name.length > 220 ||
+              (item.issuer ?? "").length > 220,
+          )
+            ? "Credential entries need a name of 2–220 characters (issuer up to 220, at most 30 entries)."
+            : null));
+    if (profileError) {
+      setError(profileError);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -786,14 +888,14 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
               minLength={2}
               maxLength={220}
               defaultValue={profile.organizationName}
-            />
+             autoComplete="organization" />
           </Field>
           <Field label="Primary location">
             <input
               name="location"
               maxLength={160}
               defaultValue={String(profile.location ?? "")}
-            />
+             autoComplete="address-level2" />
           </Field>
         </div>
         {role === "SOCIETY" ? (
@@ -812,14 +914,14 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   name="city"
                   required
                   defaultValue={String(profile.city ?? "Mumbai")}
-                />
+                 minLength={2} maxLength={120} autoComplete="address-level2" />
               </Field>
               <Field label="Redevelopment status">
                 <input
                   name="redevelopmentStatus"
                   defaultValue={String(profile.redevelopmentStatus ?? "")}
                   placeholder="Exploring / committee review"
-                />
+                 maxLength={120} />
               </Field>
             </div>
             <div className="live-field-row">
@@ -827,21 +929,21 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                 <input
                   name="contactName"
                   defaultValue={String(profile.contactName ?? "")}
-                />
+                 maxLength={160} autoComplete="name" />
               </Field>
               <Field label="Contact email (private)">
                 <input
                   name="contactEmail"
                   type="email"
                   defaultValue={String(profile.contactEmail ?? "")}
-                />
+                 maxLength={320} autoComplete="email" />
               </Field>
             </div>
             <Field label="Contact phone (private)">
               <input
                 name="contactPhone"
                 defaultValue={String(profile.contactPhone ?? "")}
-              />
+               type="tel" autoComplete="tel" inputMode="tel" minLength={10} maxLength={40} pattern={PHONE_PATTERN} />
             </Field>
             <div className="live-field-row">
               <Field label="Buildings">
@@ -850,7 +952,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   type="number"
                   min={1}
                   defaultValue={String(profile.numberBuildings ?? "")}
-                />
+                 max={1000} step={1} inputMode="numeric" />
               </Field>
               <Field label="Wings">
                 <input
@@ -858,7 +960,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   type="number"
                   min={1}
                   defaultValue={String(profile.numberWings ?? "")}
-                />
+                 max={5000} step={1} inputMode="numeric" />
               </Field>
             </div>
             <div className="live-field-row">
@@ -868,7 +970,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   type="number"
                   min={1}
                   defaultValue={String(profile.unitCount ?? "")}
-                />
+                 max={100000} step={1} inputMode="numeric" />
               </Field>
               <Field label="Members">
                 <input
@@ -876,7 +978,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   type="number"
                   min={1}
                   defaultValue={String(profile.memberCount ?? "")}
-                />
+                 max={100000} step={1} inputMode="numeric" />
               </Field>
             </div>
             <div className="live-field-row">
@@ -886,20 +988,20 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   type="number"
                   min={0}
                   defaultValue={String(profile.buildingAge ?? "")}
-                />
+                 max={300} step={1} inputMode="numeric" />
               </Field>
               <Field label="Property type">
                 <input
                   name="propertyType"
                   defaultValue={String(profile.propertyType ?? "")}
-                />
+                 maxLength={120} />
               </Field>
             </div>
             <Field label="Land / site area">
               <input
                 name="landArea"
                 defaultValue={String(profile.landArea ?? "")}
-              />
+               maxLength={120} />
             </Field>
           </>
         ) : (
@@ -910,14 +1012,14 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   name="website"
                   type="url"
                   defaultValue={String(profile.website ?? "")}
-                />
+                 inputMode="url" autoComplete="url" pattern="https://.*" maxLength={500} />
               </Field>
               <Field label="Logo URL">
                 <input
                   name="logoUrl"
                   type="url"
                   defaultValue={String(profile.logoUrl ?? "")}
-                />
+                 inputMode="url" pattern="https://.*" maxLength={1000} />
               </Field>
             </div>
             <div className="live-field-row">
@@ -926,27 +1028,27 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   name="publicEmail"
                   type="email"
                   defaultValue={String(profile.publicEmail ?? "")}
-                />
+                 maxLength={320} autoComplete="email" />
               </Field>
               <Field label="Public contact phone">
                 <input
                   name="publicPhone"
                   defaultValue={String(profile.publicPhone ?? "")}
-                />
+                 type="tel" autoComplete="tel" inputMode="tel" minLength={10} maxLength={40} pattern={PHONE_PATTERN} />
               </Field>
             </div>
             <Field label="Office location">
               <input
                 name="officeLocation"
                 defaultValue={String(profile.officeLocation ?? "")}
-              />
+               maxLength={220} autoComplete="street-address" />
             </Field>
             {role === "DEVELOPER" ? (
               <Field label="Areas served (comma separated)">
                 <input
                   name="areasServed"
                   defaultValue={listValue(profile.areasServed)}
-                />
+                 maxLength={5000} />
               </Field>
             ) : (
               <>
@@ -954,13 +1056,13 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                   <input
                     name="locationsServed"
                     defaultValue={listValue(profile.locationsServed)}
-                  />
+                   maxLength={5000} />
                 </Field>
                 <Field label="Services (comma separated)">
                   <input
                     name="services"
                     defaultValue={listValue(profile.services)}
-                  />
+                   maxLength={5000} />
                 </Field>
               </>
             )}
@@ -968,14 +1070,14 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
               <input
                 name="specializations"
                 defaultValue={listValue(profile.specializations)}
-              />
+               maxLength={5000} />
             </Field>
             <Field label="Team / company information">
               <textarea
                 name="teamInformation"
                 rows={3}
                 defaultValue={String(profile.teamInformation ?? "")}
-              />
+               maxLength={5000} />
             </Field>
             <div className="live-nested-heading">
               <div>
@@ -1000,7 +1102,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                       onChange={(event) =>
                         updatePortfolio(index, "title", event.target.value)
                       }
-                    />
+                     name="portfolioTitle" minLength={2} maxLength={220} />
                   </Field>
                   <Field label="Location">
                     <input
@@ -1008,7 +1110,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                       onChange={(event) =>
                         updatePortfolio(index, "location", event.target.value)
                       }
-                    />
+                     name="portfolioLocation" maxLength={180} />
                   </Field>
                 </div>
                 <Field label="Description">
@@ -1018,7 +1120,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                     onChange={(event) =>
                       updatePortfolio(index, "description", event.target.value)
                     }
-                  />
+                   name="portfolioDescription" maxLength={2000} />
                 </Field>
                 <button
                   type="button"
@@ -1059,7 +1161,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                       onChange={(event) =>
                         updateCredential(index, "name", event.target.value)
                       }
-                    />
+                     name="credentialName" minLength={2} maxLength={220} />
                   </Field>
                   <Field label="Issuer">
                     <input
@@ -1067,7 +1169,7 @@ function ProfileEditor({ role }: { role: "SOCIETY" | "DEVELOPER" | "PMC" }) {
                       onChange={(event) =>
                         updateCredential(index, "issuer", event.target.value)
                       }
-                    />
+                     name="credentialIssuer" maxLength={220} />
                   </Field>
                 </div>
                 <label className="live-check">
@@ -1596,14 +1698,14 @@ function DiscoveryView({
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Society, project or description"
-              />
+               type="search" name="search" maxLength={160} />
             </Field>
             <Field label="Location filter">
               <input
                 value={location}
                 onChange={(event) => setLocation(event.target.value)}
                 placeholder="e.g. Andheri"
-              />
+               type="search" name="location" maxLength={180} />
             </Field>
             <button className="live-primary" type="submit">
               Apply filters
@@ -1900,7 +2002,7 @@ function AdminView() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Reference, name, organisation, city"
-          />
+           type="search" name="search" maxLength={160} />
         </Field>
         <button type="submit" className="live-primary" disabled={loading}>
           Apply filters
@@ -2043,7 +2145,7 @@ function AdminView() {
                   }))
                 }
                 placeholder="What was discussed, what happens next"
-              />
+               name="note" minLength={2} maxLength={2000} required />
             </Field>
             <div className="live-actions">
               <button type="submit" disabled={busy}>
@@ -2313,7 +2415,7 @@ function AdminPrivacyQueue() {
               maxLength={500}
               placeholder="e.g. Legal review pending — society records under dispute"
               onChange={(event) => setHoldReason(event.target.value)}
-            />
+             minLength={2} />
           </Field>
           <div className="live-actions">
             <button
@@ -2356,7 +2458,7 @@ function AdminPrivacyQueue() {
                   maxLength={2000}
                   placeholder="What was decided, and why?"
                   onChange={(event) => setNote(event.target.value)}
-                />
+                 minLength={2} />
               </Field>
               <div className="live-actions">
                 <button
@@ -2738,6 +2840,22 @@ function ProfessionalProfile() {
           onSubmit={async (e) => {
             e.preventDefault();
             const data = Object.fromEntries(new FormData(e.currentTarget));
+            const professionalError =
+              validateTextField(String(data.organizationName ?? ""), { label: "practice / organization name", min: 2, max: 220, required: true }) ??
+              validateTextField(String(data.location ?? ""), { label: "location", max: 160 }) ??
+              validateHttpsUrlField(String(data.website ?? ""), { label: "website", max: 500 }) ??
+              validateTextField(String(data.description ?? ""), { label: "practice description", max: 5000, multiline: true }) ??
+              (String(data.publicEmail ?? "").trim()
+                ? validateEmailField(String(data.publicEmail), "public email address")
+                : null) ??
+              (String(data.services ?? "").split(",").map((v) => v.trim()).filter(Boolean).length > 30 ||
+              String(data.services ?? "").split(",").some((v) => v.trim().length > 160)
+                ? "Services allow at most 30 entries of 160 characters."
+                : null);
+            if (professionalError) {
+              setError(professionalError);
+              return;
+            }
             setBusy(true);
             setError("");
             setNotice("");
@@ -2778,7 +2896,7 @@ function ProfessionalProfile() {
               maxLength={220}
               required
               defaultValue={String(profile.organizationName ?? "")}
-            />
+             autoComplete="organization" />
           </Field>
           <Field label="Specialization">
             <select
@@ -2822,6 +2940,22 @@ function ProfessionalProfile() {
             <Field key={item.name} label={item.label}>
               <input
                 name={item.name}
+                type={
+                  item.name === "website"
+                    ? "url"
+                    : item.name === "publicEmail"
+                      ? "email"
+                      : "text"
+                }
+                inputMode={item.name === "website" ? "url" : undefined}
+                autoComplete={
+                  item.name === "website"
+                    ? "url"
+                    : item.name === "publicEmail"
+                      ? "email"
+                      : undefined
+                }
+                pattern={item.name === "website" ? "https://.*" : undefined}
                 maxLength={
                   item.name === "location"
                     ? 160

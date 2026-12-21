@@ -11,6 +11,12 @@ import {
 import { ExperienceFooter, ExperienceHeader } from "./Header";
 import { sendRequirementEnquiry } from "./requirement-enquiry";
 import {
+  draftString,
+  isRecord,
+  unwrapDraft,
+  wrapDraft,
+} from "../lib/draft-storage";
+import {
   DOCUMENT_ITEMS,
   EMPTY_DOCUMENTS_CONTACT,
   EMPTY_DOCUMENT_ANSWERS,
@@ -21,7 +27,7 @@ import {
   documentsReadiness,
   isItemGiven,
   isMapsLink,
-  validateDocumentsSend,
+  validateDocumentsSendFields,
 } from "./feasibility-documents";
 import type {
   DocumentAnswers,
@@ -29,6 +35,14 @@ import type {
   DocumentItem,
   DocumentsContact,
 } from "./feasibility-documents";
+import {
+  CHECKLIST_EXTENSIONS,
+  MAX_UPLOAD_BYTES,
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  validateFileSelection,
+  type FieldErrors,
+} from "../lib/validation";
 
 /**
  * Feasibility documents dashboard (/societies/documents).
@@ -68,32 +82,51 @@ function loadSavedState(): SavedState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return empty;
-    const parsed = JSON.parse(raw) as Partial<SavedState>;
-    if (typeof parsed !== "object" || parsed === null) return empty;
+    // 30-day expiry (legacy unwrapped drafts still load once); an
+    // expired or malformed draft is removed, never half-trusted.
+    const parsed = unwrapDraft(raw);
+    if (!isRecord(parsed)) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return empty;
+    }
+    const storedAnswers = isRecord(parsed.answers) ? parsed.answers : {};
+    const storedContact = isRecord(parsed.contact) ? parsed.contact : {};
+    const bifurcation = isRecord(storedAnswers.bifurcation)
+      ? storedAnswers.bifurcation
+      : {};
+    const carpetAreas = Array.isArray(storedAnswers.carpet_areas)
+      ? storedAnswers.carpet_areas
+          .filter(isRecord)
+          .slice(0, 200)
+          .map((row, index) => ({
+            id: draftString(row.id, 80) || `carpet-row-restored-${index}`,
+            label: draftString(row.label, 120),
+            area: draftString(row.area, 40),
+          }))
+      : [];
     return {
-      societyName:
-        typeof parsed.societyName === "string" ? parsed.societyName : "",
+      societyName: draftString(parsed.societyName, 220),
       answers: {
-        ...EMPTY_DOCUMENT_ANSWERS,
-        ...(typeof parsed.answers === "object" && parsed.answers !== null
-          ? parsed.answers
-          : {}),
+        google_location: draftString(storedAnswers.google_location, 2048),
+        cts_number: draftString(storedAnswers.cts_number, 120),
+        dp_remark: draftString(storedAnswers.dp_remark, 255),
+        property_card: draftString(storedAnswers.property_card, 255),
+        conveyance: draftString(storedAnswers.conveyance, 255),
+        member_list: draftString(storedAnswers.member_list, 255),
         bifurcation: {
-          ...EMPTY_DOCUMENT_ANSWERS.bifurcation,
-          ...(typeof parsed.answers?.bifurcation === "object" &&
-          parsed.answers?.bifurcation !== null
-            ? parsed.answers.bifurcation
-            : {}),
+          residential: draftString(bifurcation.residential, 40),
+          commercial: draftString(bifurcation.commercial, 40),
         },
-        carpet_areas: Array.isArray(parsed.answers?.carpet_areas)
-          ? parsed.answers.carpet_areas
-          : [],
+        carpet_areas: carpetAreas,
+        remarks: draftString(storedAnswers.remarks, 4000),
       },
       contact: {
-        ...EMPTY_DOCUMENTS_CONTACT,
-        ...(typeof parsed.contact === "object" && parsed.contact !== null
-          ? parsed.contact
-          : {}),
+        name: draftString(storedContact.name, 160),
+        role: draftString(storedContact.role, 120),
+        phone: draftString(storedContact.phone, 40),
+        email: draftString(storedContact.email, 320),
+        // Consent is never restored from storage.
+        consent: false,
       },
     };
   } catch {
@@ -107,19 +140,33 @@ export function FeasibilityDocumentsPage() {
   const [answers, setAnswers] = useState<DocumentAnswers>(saved.answers);
   const [contact, setContact] = useState<DocumentsContact>(saved.contact);
   const [sendErrors, setSendErrors] = useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`documents-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field] ? `documents-${field}-error` : undefined,
+  });
   const [sending, setSending] = useState(false);
   const [sentReference, setSentReference] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  // Honeypot — deliberately never saved in the local draft.
+  const [website, setWebsite] = useState("");
   const rowCounter = useRef(0);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({
+        wrapDraft({
           societyName,
           answers,
-          contact,
+          contact: { ...contact, consent: false },
         }),
       );
     } catch {
@@ -143,7 +190,20 @@ export function FeasibilityDocumentsPage() {
 
   function handleFileChange(id: DocumentId, event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (file) setFileAnswer(id, file.name);
+    if (!file) return;
+    const fileError = validateFileSelection([file], {
+      label: "document",
+      extensions: CHECKLIST_EXTENSIONS,
+      maxBytes: MAX_UPLOAD_BYTES,
+      maxCount: 1,
+    });
+    if (fileError) {
+      setFieldErrors((current) => ({ ...current, [id]: fileError }));
+      event.target.value = "";
+      return;
+    }
+    setFieldErrors((current) => ({ ...current, [id]: "" }));
+    setFileAnswer(id, file.name);
   }
 
   function setBifurcation(
@@ -187,15 +247,29 @@ export function FeasibilityDocumentsPage() {
 
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    const errors = validateDocumentsSend(societyName, contact, answers);
-    setSendErrors(errors);
+    if (submittingRef.current) return; // prevent double submit
+    const fields = validateDocumentsSendFields(societyName, contact, answers);
+    setFieldErrors(fields);
+    setSendErrors(Object.values(fields));
     setSendError(null);
-    if (errors.length > 0) return;
+    if (Object.keys(fields).length > 0) {
+      focusFirstFieldError(document, fields);
+      return;
+    }
+    submittingRef.current = true;
     setSending(true);
     try {
-      const reference = await sendRequirementEnquiry(
-        buildDocumentsEnquiryDetails(societyName, contact, answers),
-      );
+      const reference = await sendRequirementEnquiry({
+        ...buildDocumentsEnquiryDetails(societyName, contact, answers),
+        website,
+      });
+      // Clear-on-submit (see FeasibilityDashboard): the checklist now
+      // lives in NIRMAQ's email, so the on-device draft is removed.
+      try {
+        window.localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Storage unavailable — nothing to clear.
+      }
       setSentReference(reference);
     } catch (error) {
       setSendError(
@@ -204,6 +278,7 @@ export function FeasibilityDocumentsPage() {
           : "Your checklist could not be sent. Please try again later.",
       );
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
@@ -238,7 +313,7 @@ export function FeasibilityDocumentsPage() {
                 onChange={(event) =>
                   setTextAnswer("google_location", event.target.value)
                 }
-              />
+               name="google_location" data-field="google_location" {...invalid("google_location")} maxLength={2048} />{fieldError("google_location")}
             </label>
             {answers.google_location.trim() !== "" &&
               !isMapsLink(answers.google_location) && (
@@ -272,7 +347,7 @@ export function FeasibilityDocumentsPage() {
               onChange={(event) =>
                 setTextAnswer("cts_number", event.target.value)
               }
-            />
+             name="cts_number" data-field="cts_number" {...invalid("cts_number")} maxLength={120} />{fieldError("cts_number")}
           </label>
         );
       case "dp_remark":
@@ -330,7 +405,7 @@ export function FeasibilityDocumentsPage() {
                   onChange={(event) =>
                     setBifurcation("residential", event.target.value)
                   }
-                />
+                 name="bifurcationResidential" data-field="bifurcationResidential" {...invalid("bifurcationResidential")} pattern="[0-9,]+" maxLength={12} />{fieldError("bifurcationResidential")}
               </label>
               <label>
                 Commercial members (shops / offices)
@@ -342,7 +417,7 @@ export function FeasibilityDocumentsPage() {
                   onChange={(event) =>
                     setBifurcation("commercial", event.target.value)
                   }
-                />
+                 name="bifurcationCommercial" data-field="bifurcationCommercial" {...invalid("bifurcationCommercial")} pattern="[0-9,]+" maxLength={12} />{fieldError("bifurcationCommercial")}
               </label>
             </div>
             {bifurcation !== null && (
@@ -370,7 +445,7 @@ export function FeasibilityDocumentsPage() {
                       onChange={(event) =>
                         setCarpetRow(row.id, "label", event.target.value)
                       }
-                    />
+                     name="carpetLabel" data-field="carpet_areas" {...invalid("carpet_areas")} maxLength={120} />{fieldError("carpet_areas")}
                   </label>
                   <label>
                     Carpet area (sq.ft)
@@ -382,7 +457,7 @@ export function FeasibilityDocumentsPage() {
                       onChange={(event) =>
                         setCarpetRow(row.id, "area", event.target.value)
                       }
-                    />
+                     name="carpetArea" data-field="carpet_areas" {...invalid("carpet_areas")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("carpet_areas")}
                   </label>
                   <button
                     type="button"
@@ -451,8 +526,10 @@ export function FeasibilityDocumentsPage() {
         </p>
         <p className="experience-step-note">
           This page saves your checklist on this device only while you
-          prepare it. Sending the checklist goes through NIRMAQ&rsquo;s
-          enquiry system; the files themselves you email to info@nirmaq.in.
+          prepare it (for up to 30 days, and it is cleared from this
+          device once sent). Sending delivers it via Web3Forms, our
+          enquiry delivery processor, to NIRMAQ&rsquo;s email inbox;
+          the files themselves you email to info@nirmaq.in.
         </p>
 
         <div className="experience-tentative-card no-print">
@@ -463,7 +540,7 @@ export function FeasibilityDocumentsPage() {
               placeholder="e.g. Shanti Sagar Co-op Housing Society Ltd."
               value={societyName}
               onChange={(event) => setSocietyName(event.target.value)}
-            />
+             name="societyName" data-field="societyName" {...invalid("societyName")} required minLength={2} maxLength={220} autoComplete="organization" />{fieldError("societyName")}
           </label>
         </div>
 
@@ -565,7 +642,7 @@ export function FeasibilityDocumentsPage() {
                     name: event.target.value,
                   }))
                 }
-              />
+               name="name" data-field="name" {...invalid("name")} required minLength={2} maxLength={160} autoComplete="name" />{fieldError("name")}
             </label>
             <label>
               Role in the society
@@ -579,14 +656,15 @@ export function FeasibilityDocumentsPage() {
                     role: event.target.value,
                   }))
                 }
-              />
+               name="role" data-field="role" {...invalid("role")} maxLength={120} autoComplete="organization-title" />{fieldError("role")}
             </label>
           </div>
           <div className="experience-form-row">
             <label>
               Phone
               <input
-                type="text"
+                type="tel"
+                autoComplete="tel"
                 inputMode="tel"
                 placeholder="e.g. 98200 12345"
                 value={contact.phone}
@@ -596,7 +674,7 @@ export function FeasibilityDocumentsPage() {
                     phone: event.target.value,
                   }))
                 }
-              />
+               name="phone" data-field="phone" {...invalid("phone")} required minLength={10} maxLength={40} pattern={PHONE_PATTERN} />{fieldError("phone")}
             </label>
             <label>
               Email
@@ -610,7 +688,7 @@ export function FeasibilityDocumentsPage() {
                     email: event.target.value,
                   }))
                 }
-              />
+               name="email" data-field="email" {...invalid("email")} required maxLength={320} autoComplete="email" />{fieldError("email")}
             </label>
           </div>
           <label className="experience-consent">
@@ -623,8 +701,8 @@ export function FeasibilityDocumentsPage() {
                   consent: event.target.checked,
                 }))
               }
-            />
-            I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry.
+             name="consent" data-field="consent" {...invalid("consent")} required />{fieldError("consent")}
+            I confirm I am 18 or older, and NIRMAQ may contact our society about this enquiry. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ&rsquo;s email inbox, which is the system of record for enquiries.
           </label>
           <Link href="/privacy">Read the Privacy Notice</Link>.
         </section>
@@ -649,7 +727,7 @@ export function FeasibilityDocumentsPage() {
                   remarks: event.target.value,
                 }))
               }
-            />
+             name="remarks" data-field="remarks" {...invalid("remarks")} required minLength={2} maxLength={4000} />{fieldError("remarks")}
           </label>
         </section>
 
@@ -671,8 +749,24 @@ export function FeasibilityDocumentsPage() {
           <form
             className="experience-tentative-card no-print"
             onSubmit={handleSend}
+            noValidate
           >
             <h2>Send this checklist to NIRMAQ</h2>
+            {/* Honeypot: hidden from people, filled only by bots. */}
+            <div aria-hidden="true" style={{ display: "none" }}>
+              <label>
+                Website
+                <input
+                  type="text"
+                  name="website"
+                  maxLength={500}
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(event) => setWebsite(event.target.value)}
+                />
+              </label>
+            </div>
             <p>
               Sending the checklist does not send the files — attach the
               files you chose to an email to info@nirmaq.in. The

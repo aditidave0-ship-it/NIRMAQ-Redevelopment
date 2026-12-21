@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { ExperienceFooter, ExperienceHeader } from "./Header";
@@ -20,7 +20,9 @@ export function PrivacyRequestPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState<{
-    reference: string;
+    // Null when the API returns its neutral duplicate response
+    // (2xx, reference: null) so an existing request is not revealed.
+    reference: string | null;
     status: string;
     type: PrivacyRequestType;
   } | null>(null);
@@ -130,6 +132,14 @@ export function PrivacyRequestPage() {
     const match = window.location.hash.match(/^#verify=(.+)$/);
     if (!reference || !match) return;
     const token = decodeURIComponent(match[1]);
+    // Strip the fragment immediately, before the verify request, so
+    // the token does not linger in the address bar or history even
+    // if verification fails.
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.search,
+    );
     let cancelled = false;
     setVerifying(true);
     fetch(
@@ -189,8 +199,11 @@ export function PrivacyRequestPage() {
     };
   }, []);
 
+  const submittingRef = useRef(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submittingRef.current) return; // prevent double submit
+    submittingRef.current = true;
     const data = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -207,7 +220,10 @@ export function PrivacyRequestPage() {
         body: JSON.stringify(payload),
       });
       const result = await response.json().catch(() => null);
-      if (!response.ok || typeof result?.reference !== "string")
+      // Duplicate protection: a repeat request for the same email/type
+      // returns 2xx with reference: null. That is a neutral success,
+      // not an error — never reveal whether a request already exists.
+      if (!response.ok || (result?.reference !== null && typeof result?.reference !== "string"))
         throw new Error(
           typeof result?.error === "string"
             ? result.error
@@ -223,6 +239,7 @@ export function PrivacyRequestPage() {
         cause instanceof Error ? cause.message : "Unable to file request.",
       );
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   }
@@ -319,10 +336,19 @@ export function PrivacyRequestPage() {
           <div className="experience-confirmation" role="status">
             <CheckCircle2 size={32} />
             <h3>{nextSteps.heading}</h3>
-            <p>
-              Reference: <strong>{submitted.reference}</strong>. Keep this for
-              your records.
-            </p>
+            {submitted.reference ? (
+              <p>
+                Reference: <strong>{submitted.reference}</strong>. Keep this
+                for your records.
+              </p>
+            ) : (
+              <p>
+                If a request already exists for this email, check your inbox
+                for the verification or status link we sent earlier. If this
+                is a new request, a verification link is on its way to your
+                email address.
+              </p>
+            )}
             <p>{nextSteps.body}</p>
             <p>
               Your account stays usable while the team reviews the request.
@@ -357,7 +383,7 @@ export function PrivacyRequestPage() {
           you. Your request goes to the NIRMAQ team for review — the team
           confirms what can be done after legal review.
         </p>
-        <form className="experience-contact-form" onSubmit={submit}>
+        <form className="experience-contact-form" onSubmit={submit} noValidate>
           <div className="experience-form-row">
             <label>
               Email address

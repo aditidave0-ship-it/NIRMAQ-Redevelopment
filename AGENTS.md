@@ -32,7 +32,7 @@ These standing instructions reflect the owner's decisions. Follow them for all w
 ## Backend work and testing
 - Complete email OTP through the existing verification infrastructure: secure generation and hashed storage, expiry, single use, attempt limits, resend limits, concurrency protection and delivery.
 - Configure and test email in staging where authorized. Keep brand, sender and application origin configurable. Identify missing sender credentials/approvals precisely.
-- Enquiries must follow frontend → API → PostgreSQL → authorized Admin, with validation, abuse protection, notification and acknowledgement delivery status. Never substitute localStorage or fake success for backend persistence.
+- Public enquiries follow frontend → Web3Forms → info@nirmaq.in mailbox (owner decision 21 Dec 2026, superseding the earlier API → PostgreSQL enquiry flow), with strict client validation, honeypot/CAPTCHA abuse protection and the delivered email as the record. Never substitute localStorage or fake success for delivery; authenticated feasibility/opportunity workflows still use API → PostgreSQL.
 - Society feasibility/opportunities and Developer/PMC interests must use real authenticated APIs and enforced ownership/role permissions.
 - Feasibility is a structured request and professional/Admin assessment workflow. Do not fabricate FSI, TDR, development permissions, heights, costs, returns or regulatory conclusions.
 - Checkout, orders, payment webhooks and receipts are authorized in SANDBOX mode only. Do not invent prices, activate live payments or trust a client callback as proof of payment.

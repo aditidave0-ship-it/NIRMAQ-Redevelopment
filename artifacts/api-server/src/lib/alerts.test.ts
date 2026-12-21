@@ -67,6 +67,8 @@ test("configured webhook receives counts-only payload; secret goes in a header, 
   assert.equal(calls.length, 1);
   const headers = calls[0].init.headers as Record<string, string>;
   assert.equal(headers["x-nirmaq-alert-secret"], "TEST-ONLY-secret");
+  // Redirects are refused so the secret header cannot leak cross-origin.
+  assert.equal(calls[0].init.redirect, "error");
   const body = JSON.parse(String(calls[0].init.body)) as Record<
     string,
     unknown

@@ -108,7 +108,10 @@ async function buildAll() {
       "puppeteer-core",
       "electron",
     ],
-    sourcemap: "linked",
+    // No sourcemaps in production (or preview/CI) builds: linked maps
+    // would ship full server source alongside the bundle. Maps are
+    // opt-in for local development only via NODE_ENV=development.
+    sourcemap: process.env.NODE_ENV === "development" ? "linked" : false,
     plugins: [
       // pino relies on workers to handle logging, instead of externalizing it we use a plugin to handle it
       esbuildPluginPino({ transports: ["pino-pretty"] })

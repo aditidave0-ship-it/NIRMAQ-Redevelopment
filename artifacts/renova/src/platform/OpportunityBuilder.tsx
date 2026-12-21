@@ -20,7 +20,7 @@ function BriefHeader() {
   return <header className="brief-header"><Link href="/platform" className="platform-brand"><span>N</span><div><strong>NIRMAQ</strong><small>Society opportunity preparation</small></div></Link><Link href="/platform/opportunities"><FileText size={16} /> My drafts</Link></header>;
 }
 function StorageNotice() {
-  return <p className="brief-storage"><strong>Private preparation on this browser.</strong> Drafts are saved only when you choose Save draft. They are not sent to NIRMAQ, published, or shared with developers. Anyone using this browser can access saved drafts; avoid confidential or personal information. Download a copy before clearing browser data.</p>;
+  return <p className="brief-storage"><strong>Private preparation on this browser.</strong> Drafts are saved only when you choose Save draft. They are not sent to NIRMAQ, published, or shared with developers. Anyone using this browser can access saved drafts; avoid confidential or personal information. Drafts expire 30 days after they were last saved. Download a copy before clearing browser data.</p>;
 }
 export function OpportunityDrafts() {
   const [state, setState] = useState(loadDrafts);
@@ -69,7 +69,7 @@ export function OpportunityBuilder({ id }: { id?: string }) {
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
   const save = () => {
-    try { saveDraft(window.localStorage, { id: draftId, brief, updatedAt: new Date().toISOString() }); setDirty(false); setNotice('Draft saved on this browser. It has not been published.'); return true; }
+    try { saveDraft(window.localStorage, { id: draftId, brief, updatedAt: new Date().toISOString() }); setDirty(false); setNotice('Draft saved on this browser for up to 30 days. It has not been published.'); return true; }
     catch { setNotice('Draft could not be saved. Browser storage may be blocked, full or unreadable. Download a copy to keep your work.'); return false; }
   };
   const forward = (event: FormEvent) => {

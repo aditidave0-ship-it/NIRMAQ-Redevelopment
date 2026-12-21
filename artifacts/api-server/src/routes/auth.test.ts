@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
-import authRouter from "./auth";
+import authRouter, { PASSWORD_MIN_LENGTH } from "./auth";
 import app from "../renova-app";
 
 test("the complete verification and password recovery API surface is registered", () => {
@@ -82,8 +82,7 @@ test("a forced server error returns a generic message, never a stack trace", asy
           cwd: apiServerDirectory,
           env: {
             ...process.env,
-            DATABASE_URL:
-              "postgres://127.0.0.1:1/renova-test-unreachable",
+            DATABASE_URL: "postgres://127.0.0.1:1/renova-test-unreachable",
             DATABASE_URL_UNPOOLED:
               "postgres://127.0.0.1:1/renova-test-unreachable",
             RENOVA_EMAIL_PROVIDER: "resend",
@@ -98,8 +97,7 @@ test("a forced server error returns a generic message, never a stack trace", asy
           timeout: 30_000,
         },
         (error, stdout, stderr) => {
-          if (error)
-            reject(new Error(`forced-error server failed: ${stderr}`));
+          if (error) reject(new Error(`forced-error server failed: ${stderr}`));
           else resolve(stdout.trim());
         },
       );
@@ -338,15 +336,9 @@ test("API responses carry the security headers", async () => {
       response.headers.get("strict-transport-security"),
       "max-age=31536000; includeSubDomains",
     );
-    assert.equal(
-      response.headers.get("x-content-type-options"),
-      "nosniff",
-    );
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
     assert.equal(response.headers.get("x-frame-options"), "DENY");
-    assert.equal(
-      response.headers.get("referrer-policy"),
-      "no-referrer",
-    );
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
     assert.equal(
       response.headers.get("content-security-policy"),
       "default-src 'none'; frame-ancestors 'none'",
@@ -391,10 +383,7 @@ test("public registration stays closed without both release flags", async () => 
       },
     );
     assert.equal(forgotResponse.status, 503);
-    const forgotBody = (await forgotResponse.json()) as Record<
-      string,
-      unknown
-    >;
+    const forgotBody = (await forgotResponse.json()) as Record<string, unknown>;
     assert.equal(
       forgotBody.error,
       "Account email verification is not configured yet",
@@ -413,4 +402,9 @@ test("public registration stays closed without both release flags", async () => 
       delete process.env.RENOVA_EMAIL_PROVIDER;
     else process.env.RENOVA_EMAIL_PROVIDER = previousProvider;
   }
+});
+
+// Security audit 2026-12-21: password floor raised to 12.
+test("password floor is 12 characters", () => {
+  assert.equal(PASSWORD_MIN_LENGTH, 12);
 });

@@ -16,6 +16,21 @@ import {
 } from "@workspace/db";
 
 export const SESSION_COOKIE = "renova_session";
+
+// Security audit 2026-12-21 (M4): session cookies are Secure by default
+// in every environment. The only exception is explicit local
+// development (NODE_ENV=development, or RENOVA_LOCAL_DEV=true) outside
+// production — plain-http localhost cannot carry a Secure cookie.
+// Production signals always win over the local-dev exception.
+export function sessionCookieSecure(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env.NODE_ENV === "production" || env.VERCEL_ENV === "production")
+    return true;
+  if (env.NODE_ENV === "development" || env.RENOVA_LOCAL_DEV === "true")
+    return false;
+  return true;
+}
 const SESSION_DAYS = 14;
 
 export type AuthContext = {
@@ -34,7 +49,8 @@ export type AuthContext = {
 // exceeded"), so maxmem allows 2x headroom (see scryptMaxmem). The
 // same values are pinned in lib/db/scripts/provision-first-admin.mjs
 // (ADMIN_PASSWORD_SCRYPT). Do NOT switch to Argon2id/bcrypt, and do NOT
-// change the password floor (8) — both stay Aditi's decision.
+// change the password floor here (it lives in routes/auth.ts; raised
+// to 12 on 2026-12-21 with owner authorisation).
 export const PASSWORD_SCRYPT = Object.freeze({
   N: 131072,
   r: 8,
@@ -138,6 +154,19 @@ export function hashPassword(password: string): string {
   return `${PASSWORD_HASH_VERSION}$${PASSWORD_SCRYPT.N}$${PASSWORD_SCRYPT.r}$${PASSWORD_SCRYPT.p}$${salt}$${derived}`;
 }
 
+// Enumeration timing (security audit 2026-12-21): a login attempt for
+// an ineligible address (unknown / inactive / unverified) runs the
+// same scrypt derivation as a wrong password for a real account, so
+// response time does not reveal which emails have accounts. The dummy
+// hash is a fixed, well-formed current-cost hash whose derived key is
+// all zeroes — no password can match it in practice, and the result
+// is discarded by the caller either way.
+const DUMMY_PASSWORD_HASH = `${PASSWORD_HASH_VERSION}$${PASSWORD_SCRYPT.N}$${PASSWORD_SCRYPT.r}$${PASSWORD_SCRYPT.p}$${"0".repeat(32)}$${"0".repeat(128)}`;
+
+export function verifyPasswordDummy(password: string): boolean {
+  return verifyPassword(password, DUMMY_PASSWORD_HASH);
+}
+
 export function verifyPassword(password: string, encoded: string): boolean {
   const parsed = parsePasswordHash(encoded);
   if (!parsed) return false;
@@ -189,7 +218,13 @@ function hashToken(token: string): string {
 // later hardening step, not this fix.
 function sessionCookieToken(request: Request): string | null {
   const rawToken = request.cookies?.[SESSION_COOKIE];
-  return typeof rawToken === "string" ? rawToken : null;
+  // Real tokens are 43-char base64url; anything oversized is not a
+  // session and is refused before hashing/lookup.
+  return typeof rawToken === "string" &&
+    rawToken.length >= 20 &&
+    rawToken.length <= 256
+    ? rawToken
+    : null;
 }
 
 export async function createSession(
@@ -226,9 +261,7 @@ export async function createSession(
   response.cookie(SESSION_COOKIE, rawToken, {
     httpOnly: true,
     sameSite: "lax",
-    secure:
-      process.env.NODE_ENV === "production" ||
-      process.env.VERCEL_ENV === "production",
+    secure: sessionCookieSecure(),
     maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000,
     path: "/",
   });
@@ -242,9 +275,7 @@ export async function revokeUserSessions(
   database: AppDb,
   userId: string,
 ): Promise<void> {
-  await database
-    .delete(authSessions)
-    .where(eq(authSessions.userId, userId));
+  await database.delete(authSessions).where(eq(authSessions.userId, userId));
 }
 
 export type ListedSession = {
@@ -279,7 +310,9 @@ export async function listUserSessions(
   // string — hashing it would throw. A non-string token simply has no
   // "current" row.
   const currentHash =
-    typeof currentRawToken === "string" ? hashToken(currentRawToken) : null;
+    typeof currentRawToken === "string" && currentRawToken.length <= 256
+      ? hashToken(currentRawToken)
+      : null;
   return rows.map((row) => ({
     id: row.id,
     createdAt: row.createdAt,
@@ -305,9 +338,7 @@ export async function clearSession(
   response.clearCookie(SESSION_COOKIE, {
     httpOnly: true,
     sameSite: "lax",
-    secure:
-      process.env.NODE_ENV === "production" ||
-      process.env.VERCEL_ENV === "production",
+    secure: sessionCookieSecure(),
     path: "/",
   });
 }

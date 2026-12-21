@@ -13,7 +13,6 @@ import {
   organizationMembers,
   authSessions,
   authTokens,
-  auditLogs,
   enquiries,
   privacyRequests,
   privacyRequestEvents,
@@ -278,14 +277,15 @@ try {
   checks++;
   assert.match(submitted.reference, /^PRV-\d{4}-[0-9A-Z]{10}$/);
   checks++;
-  // Duplicate protection: the same email + type returns the same reference.
+  // Duplicate protection (H6): the same email + type is answered
+  // neutrally and never returns the existing reference.
   const duplicate = await request("/privacy/requests", "POST", "", {
     email: requesterEmail,
     type: "ACCESS",
   });
   assert.equal(duplicate.status, 202);
   checks++;
-  assert.equal(((await duplicate.json()) as any).reference, submitted.reference);
+  assert.equal(((await duplicate.json()) as any).reference, null);
   checks++;
   // Status is token-gated.
   assert.equal(
@@ -428,7 +428,8 @@ try {
   assert.equal(c2Duplicate.status, 202);
   checks++;
   const c2DuplicateBody = (await c2Duplicate.json()) as any;
-  assert.equal(c2DuplicateBody.reference, c2Submitted.reference);
+  // H6: a duplicate submission never discloses the existing reference.
+  assert.equal(c2DuplicateBody.reference, null);
   checks++;
   assert.equal(c2DuplicateBody.status, "IDENTITY_PENDING");
   checks++;
@@ -1081,23 +1082,54 @@ try {
   checks++;
   assert.equal(((await grant.json()) as any).source, "server");
   checks++;
+  // Signed-cookie binding (2026-12-21): the grant sets an httpOnly
+  // cookie; only the browser holding it can read/flip the record.
+  const visitorCookie = grant.headers
+    .get("set-cookie")!
+    .split(";")[0];
+  assert.match(visitorCookie, /^nirmaq_analytics_visitor=/);
+  checks++;
   const granted = await request(
     `/privacy/consent/analytics?visitorId=${visitorId}`,
     "GET",
+    visitorCookie,
   );
   assert.equal(((await granted.json()) as any).choice, "granted");
   checks++;
+  const unboundRead = await request(
+    `/privacy/consent/analytics?visitorId=${visitorId}`,
+    "GET",
+  );
+  assert.equal(((await unboundRead.json()) as any).choice, null);
+  checks++;
+  assert.equal(
+    (
+      await request("/privacy/consent/analytics", "POST", "", {
+        visitorId,
+        choice: "denied",
+      })
+    ).status,
+    403,
+    "a bound record cannot be flipped without the cookie",
+  );
+  checks++;
   // Withdrawal (denied) overwrites the grant server-side; a bad visitor
   // id is a 400.
-  const denied = await request("/privacy/consent/analytics", "POST", "", {
-    visitorId,
-    choice: "denied",
-  });
+  const denied = await request(
+    "/privacy/consent/analytics",
+    "POST",
+    visitorCookie,
+    {
+      visitorId,
+      choice: "denied",
+    },
+  );
   assert.equal(denied.status, 201);
   checks++;
   const deniedRead = await request(
     `/privacy/consent/analytics?visitorId=${visitorId}`,
     "GET",
+    visitorCookie,
   );
   assert.equal(((await deniedRead.json()) as any).choice, "denied");
   checks++;
@@ -1154,12 +1186,11 @@ try {
   assert.equal(((await afterWithdraw.json()) as any).choice, "denied");
   checks++;
 
-  // --- Prompt J Run 4 (N1): pre-registration squat — reclaim -----------
-  // Register used to create the full account graph before email proof,
-  // with no expiry and no self-recovery: whoever registered first with
-  // a victim's email squatted it. Re-registering an UNVERIFIED email now
-  // reclaims it — same neutral 202, fresh code to the inbox, old account
-  // gone — and forgot-password sends a re-verification code instead of
+  // --- H2: re-registering an unverified email replaces nothing -------
+  // The pending account's password/role/name/org are untouched; the
+  // only effect is re-sending the existing verification code to the
+  // inbox (here suppressed by the 60s cooldown), with the same neutral
+  // 202. Forgot-password still sends a re-verification code instead of
   // a reset link for an unverified account.
   const registrationTestToken = {
     "x-renova-registration-test": "TEST-ONLY-local-registration",
@@ -1171,7 +1202,7 @@ try {
     "",
     {
       email: squatEmail,
-      password: "squat-password-test",
+      password: "correct-horse-42",
       displayName: "TEST ONLY squatter",
       participantType: "PMC",
       organizationName: "TEST ONLY n1",
@@ -1193,7 +1224,7 @@ try {
     "",
     {
       email: squatEmail,
-      password: "victim-password-test",
+      password: "battery-staple-42",
       displayName: "TEST ONLY victim",
       participantType: "PMC",
       organizationName: "TEST ONLY n1",
@@ -1209,30 +1240,16 @@ try {
     .where(eq(users.email, squatEmail));
   assert.ok(reclaimedUser);
   checks++;
-  assert.notEqual(reclaimedUser.id, squattedUser.id);
+  assert.equal(reclaimedUser.id, squattedUser.id);
   checks++;
-  assert.equal(
-    (
-      await db
-        .select()
-        .from(users)
-        .where(eq(users.id, squattedUser.id))
-    ).length,
-    0,
-    "the squatted unverified account is gone",
-  );
+  assert.equal(reclaimedUser.displayName, squattedUser.displayName);
   checks++;
-  const reclaimAudit = await db
-    .select()
-    .from(auditLogs)
-    .where(eq(auditLogs.action, "AUTH_UNVERIFIED_REGISTRATION_RECLAIMED"));
-  assert.ok(
-    reclaimAudit.some((row) => row.entityId === squattedUser.id),
-    "the reclaim is audited against the squatted account",
-  );
+  assert.equal(reclaimedUser.role, squattedUser.role);
   checks++;
-  // Only the inbox owner can verify the fresh code; the squatter's
-  // password died with the old account.
+  assert.equal(reclaimedUser.passwordHash, squattedUser.passwordHash);
+  checks++;
+  // Only the inbox owner can verify the code; the originally-set
+  // password is the one that signs in, not the re-submitted one.
   assert.equal(
     (
       await request("/auth/verify-email", "POST", "", {
@@ -1247,20 +1264,20 @@ try {
     (
       await request("/auth/login", "POST", "", {
         email: squatEmail,
-        password: "victim-password-test",
+        password: "battery-staple-42",
       })
     ).status,
-    200,
+    401,
   );
   checks++;
   assert.equal(
     (
       await request("/auth/login", "POST", "", {
         email: squatEmail,
-        password: "squat-password-test",
+        password: "correct-horse-42",
       })
     ).status,
-    401,
+    200,
   );
   checks++;
   // Forgot-password for an unverified account: 202, and a fresh
@@ -1324,10 +1341,10 @@ try {
   );
   checks++;
 
-  // --- Prompt J Run 4 (N2): wrong OTP guesses no longer burn the code ---
-  // Five wrong guesses used to kill the live code in the victim's inbox.
-  // Guessing is now bounded by the VERIFY_EMAIL rate limiters only — the
-  // correct code still verifies after five wrong guesses.
+  // --- Security audit 2026-12-21 (H1): per-token OTP attempt cap -------
+  // Five wrong guesses invalidate the code (superseding the Run 4 N2
+  // behaviour); the owner recovers through the rate-limited resend
+  // path, which rotates a fresh code.
   const n2Email = "n2-otp@example.invalid";
   assert.equal(
     (
@@ -1371,8 +1388,36 @@ try {
         otp: liveOtp,
       })
     ).status,
+    400,
+    "the code is invalidated after five wrong guesses (H1 cap)",
+  );
+  checks++;
+  const [n2User] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, n2Email));
+  await db
+    .update(authTokens)
+    .set({ createdAt: new Date(Date.now() - 2 * 60 * 1000) })
+    .where(eq(authTokens.userId, n2User.id));
+  assert.equal(
+    (
+      await request("/auth/resend-verification", "POST", "", {
+        email: n2Email,
+      })
+    ).status,
+    202,
+  );
+  checks++;
+  assert.equal(
+    (
+      await request("/auth/verify-email", "POST", "", {
+        email: n2Email,
+        otp: emailOtp(n2Email),
+      })
+    ).status,
     200,
-    "the live code still verifies after five wrong guesses",
+    "a fresh code from resend verifies after the cap",
   );
   checks++;
 
@@ -1481,10 +1526,7 @@ try {
   });
   assert.equal(duplicateDeletion.status, 202);
   checks++;
-  assert.equal(
-    ((await duplicateDeletion.json()) as any).reference,
-    deletionReference,
-  );
+  assert.equal(((await duplicateDeletion.json()) as any).reference, null);
   checks++;
 
   // --- Prompt K Task 2b: "Delete my account" files a DELETION request and

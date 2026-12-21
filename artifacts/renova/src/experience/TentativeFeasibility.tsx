@@ -7,6 +7,12 @@ import {
   TENTATIVE_FEASIBILITY_DISCLAIMER,
 } from "./tentative-feasibility";
 import type { TentativeFeasibilityResult } from "./tentative-feasibility";
+import {
+  focusFirstFieldError,
+  parseNumericInput,
+  validateNumericField,
+  type FieldErrors,
+} from "../lib/validation";
 
 /**
  * Public tentative feasibility check for /societies.
@@ -24,39 +30,46 @@ export function TentativeFeasibility() {
   const [buildingAge, setBuildingAge] = useState("");
   const [localityRate, setLocalityRate] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`tentative-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field] ? `tentative-${field}-error` : undefined,
+  });
   const [result, setResult] = useState<TentativeFeasibilityResult | null>(null);
 
-  function handleSubmit(event: FormEvent) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const plot = Number.parseFloat(plotArea);
-    const homes = Number.parseFloat(homeCount);
-    const avgSize = Number.parseFloat(avgHomeSize);
-    const age = Number.parseFloat(buildingAge);
-    const rate = Number.parseFloat(localityRate);
-    if (
-      !Number.isFinite(plot) ||
-      plot <= 0 ||
-      !Number.isFinite(homes) ||
-      homes <= 0 ||
-      !Number.isFinite(avgSize) ||
-      avgSize <= 0 ||
-      !Number.isFinite(age) ||
-      age < 0
-    ) {
-      setError(
-        "Please enter your plot area, number of homes, average home size and building age.",
-      );
+    const fields: FieldErrors = {};
+    const check = (field: string, error: string | null) => {
+      if (error) fields[field] = error;
+    };
+    check("plotArea", validateNumericField(plotArea, { label: "your plot area in sq.ft", min: 0.01, max: 100_000_000, required: true }));
+    check("homeCount", validateNumericField(homeCount, { label: "the number of existing homes", min: 1, max: 100_000, integer: true, required: true }));
+    check("avgHomeSize", validateNumericField(avgHomeSize, { label: "the average home size in carpet sq.ft", min: 0.01, max: 1_000_000, required: true }));
+    check("buildingAge", validateNumericField(buildingAge, { label: "the building age in years", min: 0, max: 300, integer: true, required: true }));
+    check("localityRate", validateNumericField(localityRate, { label: "the approximate sale rate per sq.ft", min: 0.01, max: 10_000_000 }));
+    setFieldErrors(fields);
+    if (Object.keys(fields).length > 0) {
+      setError("Please enter your plot area, number of homes, average home size and building age.");
       setResult(null);
+      focusFirstFieldError(event.currentTarget, fields);
       return;
     }
     setError(null);
+    const rate = parseNumericInput(localityRate);
     setResult(
       assessTentativeFeasibility({
-        plotAreaSqft: plot,
-        homeCount: homes,
-        avgHomeCarpetSqft: avgSize,
-        buildingAgeYears: age,
-        localityRatePerSqft: Number.isFinite(rate) && rate > 0 ? rate : null,
+        plotAreaSqft: parseNumericInput(plotArea) ?? 0,
+        homeCount: parseNumericInput(homeCount) ?? 0,
+        avgHomeCarpetSqft: parseNumericInput(avgHomeSize) ?? 0,
+        buildingAgeYears: parseNumericInput(buildingAge) ?? 0,
+        localityRatePerSqft: rate !== null && rate > 0 ? rate : null,
       }),
     );
   }
@@ -83,7 +96,7 @@ export function TentativeFeasibility() {
           See the feasibility documents checklist →
         </Link>
       </p>
-      <form className="experience-tentative-card" onSubmit={handleSubmit}>
+      <form className="experience-tentative-card" onSubmit={handleSubmit} noValidate>
         <div className="experience-form-row">
           <label>
             Plot area (sq.ft)
@@ -93,7 +106,7 @@ export function TentativeFeasibility() {
               placeholder="e.g. 18000"
               value={plotArea}
               onChange={(event) => setPlotArea(event.target.value)}
-            />
+             name="plotArea" data-field="plotArea" {...invalid("plotArea")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("plotArea")}
           </label>
           <label>
             Number of existing homes
@@ -103,7 +116,7 @@ export function TentativeFeasibility() {
               placeholder="e.g. 40"
               value={homeCount}
               onChange={(event) => setHomeCount(event.target.value)}
-            />
+             name="homeCount" data-field="homeCount" {...invalid("homeCount")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("homeCount")}
           </label>
         </div>
         <div className="experience-form-row">
@@ -115,7 +128,7 @@ export function TentativeFeasibility() {
               placeholder="e.g. 500"
               value={avgHomeSize}
               onChange={(event) => setAvgHomeSize(event.target.value)}
-            />
+             name="avgHomeSize" data-field="avgHomeSize" {...invalid("avgHomeSize")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("avgHomeSize")}
           </label>
           <label>
             Building age (years)
@@ -125,7 +138,7 @@ export function TentativeFeasibility() {
               placeholder="e.g. 32"
               value={buildingAge}
               onChange={(event) => setBuildingAge(event.target.value)}
-            />
+             name="buildingAge" data-field="buildingAge" {...invalid("buildingAge")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("buildingAge")}
           </label>
         </div>
         <label>
@@ -136,7 +149,7 @@ export function TentativeFeasibility() {
             placeholder="e.g. 22000"
             value={localityRate}
             onChange={(event) => setLocalityRate(event.target.value)}
-          />
+           name="localityRate" data-field="localityRate" {...invalid("localityRate")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("localityRate")}
         </label>
         {error && (
           <p className="experience-error" role="alert">

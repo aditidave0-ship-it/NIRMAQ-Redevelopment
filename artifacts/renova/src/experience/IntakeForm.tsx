@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "wouter";
 import {
@@ -18,8 +18,13 @@ import {
   PARKING_LABELS,
   ROAD_RESERVATION_LABELS,
   ROAD_WIDTH_LABELS,
-  validateIntakeForm,
+  validateIntakeFormFields,
 } from "./intake-form";
+import {
+  PHONE_PATTERN,
+  focusFirstFieldError,
+  type FieldErrors,
+} from "../lib/validation";
 import type {
   IntakeFormValues,
   LandOwnership,
@@ -39,7 +44,7 @@ import { sendRequirementEnquiry } from "./requirement-enquiry";
  * fill in under 5 minutes without an architect — on the website, or
  * printed for a Managing Committee meeting (print stylesheet in
  * experience.css). Submitting sends it through the existing requirement
- * enquiry pipeline (frontend → API → PostgreSQL → admin); a failed save
+ * enquiry delivery (Web3Forms → info@nirmaq.in); a failed send
  * is shown honestly, never as a fake success.
  *
  * On a successful save, the confirmation shows the tentative indication
@@ -94,6 +99,18 @@ function ChoiceGroup<T extends string>({
 export function IntakeFormPage() {
   const [values, setValues] = useState<IntakeFormValues>(EMPTY_INTAKE_FORM);
   const [errors, setErrors] = useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const submittingRef = useRef(false);
+  const fieldError = (field: string) =>
+    fieldErrors[field] ? (
+      <span className="experience-field-error" id={`intake-${field}-error`}>
+        {fieldErrors[field]}
+      </span>
+    ) : null;
+  const invalid = (field: string) => ({
+    "aria-invalid": Boolean(fieldErrors[field]) || undefined,
+    "aria-describedby": fieldErrors[field] ? `intake-${field}-error` : undefined,
+  });
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<{
@@ -117,16 +134,20 @@ export function IntakeFormPage() {
     }));
   }
 
-  async function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const validationErrors = validateIntakeForm(values);
-    if (validationErrors.length > 0) {
-      setErrors(validationErrors);
+    if (submittingRef.current) return; // prevent double submit
+    const fields = validateIntakeFormFields(values);
+    setFieldErrors(fields);
+    if (Object.keys(fields).length > 0) {
+      setErrors(Object.values(fields));
       setSubmitError(null);
+      focusFirstFieldError(event.currentTarget, fields);
       return;
     }
     setErrors([]);
     setSubmitError(null);
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const reference = await sendRequirementEnquiry(
@@ -140,6 +161,7 @@ export function IntakeFormPage() {
           : "Your form was not submitted. Submissions are temporarily unavailable — please try again later, or email the details directly to info@nirmaq.in.",
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -274,7 +296,7 @@ export function IntakeFormPage() {
                   onChange={(event) =>
                     setField("societyName", event.target.value)
                   }
-                />
+                 name="societyName" data-field="societyName" {...invalid("societyName")} required minLength={2} maxLength={220} />{fieldError("societyName")}
               </label>
               <div className="experience-form-row">
                 <label>
@@ -286,7 +308,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("registrationNumber", event.target.value)
                     }
-                  />
+                   name="registrationNumber" data-field="registrationNumber" {...invalid("registrationNumber")} maxLength={120} />{fieldError("registrationNumber")}
                 </label>
                 <label>
                   Municipal Ward &amp; Village / CTS No.
@@ -297,7 +319,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("wardCts", event.target.value)
                     }
-                  />
+                   name="wardCts" data-field="wardCts" {...invalid("wardCts")} maxLength={220} />{fieldError("wardCts")}
                 </label>
               </div>
               <label>
@@ -309,7 +331,7 @@ export function IntakeFormPage() {
                   onChange={(event) =>
                     setField("address", event.target.value)
                   }
-                />
+                 name="address" data-field="address" {...invalid("address")} maxLength={500} autoComplete="street-address" />{fieldError("address")}
               </label>
               <ChoiceGroup<LandOwnership>
                 label="Land Ownership Type"
@@ -339,7 +361,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("plotArea", event.target.value)
                     }
-                  />
+                   name="plotArea" data-field="plotArea" {...invalid("plotArea")} required pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("plotArea")}
                 </label>
                 <label>
                   Area unit
@@ -348,10 +370,10 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("plotUnit", event.target.value as PlotUnit)
                     }
-                  >
+                   name="plotUnit" data-field="plotUnit" {...invalid("plotUnit")} required>
                     <option value="sqm">Sq. Mtrs</option>
                     <option value="sqft">Sq. Ft.</option>
-                  </select>
+                  </select>{fieldError("plotUnit")}
                 </label>
               </div>
               <ChoiceGroup<RoadWidth>
@@ -396,7 +418,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("buildingAge", event.target.value)
                     }
-                  />
+                   name="buildingAge" data-field="buildingAge" {...invalid("buildingAge")} required pattern="[0-9,]+" maxLength={12} />{fieldError("buildingAge")}
                 </label>
                 <label>
                   Structure Type
@@ -407,7 +429,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("structureType", event.target.value)
                     }
-                  />
+                   name="structureType" data-field="structureType" {...invalid("structureType")} maxLength={160} />{fieldError("structureType")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -421,7 +443,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("residentialFlats", event.target.value)
                     }
-                  />
+                   name="residentialFlats" data-field="residentialFlats" {...invalid("residentialFlats")} required pattern="[0-9,]+" maxLength={12} />{fieldError("residentialFlats")}
                 </label>
                 <label>
                   Total Commercial Shops / Offices
@@ -433,7 +455,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("commercialUnits", event.target.value)
                     }
-                  />
+                   name="commercialUnits" data-field="commercialUnits" {...invalid("commercialUnits")} pattern="[0-9,]+" maxLength={12} />{fieldError("commercialUnits")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -447,7 +469,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("totalCarpet", event.target.value)
                     }
-                  />
+                   name="totalCarpet" data-field="totalCarpet" {...invalid("totalCarpet")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("totalCarpet")}
                 </label>
                 <label>
                   Average Flat Carpet Area — Approximate (Sq. Ft.)
@@ -459,7 +481,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("avgCarpet", event.target.value)
                     }
-                  />
+                   name="avgCarpet" data-field="avgCarpet" {...invalid("avgCarpet")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("avgCarpet")}
                 </label>
               </div>
             </section>
@@ -486,7 +508,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("corpusPerSqft", event.target.value)
                     }
-                  />
+                   name="corpusPerSqft" data-field="corpusPerSqft" {...invalid("corpusPerSqft")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("corpusPerSqft")}
                 </label>
                 <label>
                   Current Local Rent in Area (₹ per sq. ft. / month)
@@ -498,7 +520,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("rentPerSqft", event.target.value)
                     }
-                  />
+                   name="rentPerSqft" data-field="rentPerSqft" {...invalid("rentPerSqft")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("rentPerSqft")}
                 </label>
               </div>
               <ChoiceGroup<ParkingRequirement>
@@ -527,7 +549,7 @@ export function IntakeFormPage() {
                   onChange={(event) =>
                     setField("sellingPrice", event.target.value)
                   }
-                />
+                 name="sellingPrice" data-field="sellingPrice" {...invalid("sellingPrice")} pattern="[0-9,]+(\.[0-9]+)?" maxLength={20} />{fieldError("sellingPrice")}
               </label>
             </section>
 
@@ -561,7 +583,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("contactName", event.target.value)
                     }
-                  />
+                   name="contactName" data-field="contactName" {...invalid("contactName")} required minLength={2} maxLength={160} autoComplete="name" />{fieldError("contactName")}
                 </label>
                 <label>
                   Role in the Society
@@ -572,7 +594,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("contactRole", event.target.value)
                     }
-                  />
+                   name="contactRole" data-field="contactRole" {...invalid("contactRole")} maxLength={120} />{fieldError("contactRole")}
                 </label>
               </div>
               <div className="experience-form-row">
@@ -586,7 +608,7 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("contactPhone", event.target.value)
                     }
-                  />
+                   name="contactPhone" data-field="contactPhone" {...invalid("contactPhone")} required minLength={10} maxLength={40} pattern={PHONE_PATTERN} />{fieldError("contactPhone")}
                 </label>
                 <label>
                   Email
@@ -598,6 +620,23 @@ export function IntakeFormPage() {
                     onChange={(event) =>
                       setField("contactEmail", event.target.value)
                     }
+                   name="contactEmail" data-field="contactEmail" {...invalid("contactEmail")} required maxLength={320} />{fieldError("contactEmail")}
+                </label>
+              </div>
+              {/* Honeypot: hidden from people, filled only by bots. */}
+              <div aria-hidden="true" style={{ display: "none" }}>
+                <label>
+                  Website
+                  <input
+                    type="text"
+                    name="website"
+                  maxLength={500}
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={values.website}
+                    onChange={(event) =>
+                      setField("website", event.target.value)
+                    }
                   />
                 </label>
               </div>
@@ -608,8 +647,8 @@ export function IntakeFormPage() {
                   onChange={(event) =>
                     setField("consent", event.target.checked)
                   }
-                />
-                I confirm I am 18 or older, and I agree NIRMAQ may contact our society about this enquiry.
+                 name="consent" data-field="consent" {...invalid("consent")} required />{fieldError("consent")}
+                I confirm I am 18 or older, and I agree NIRMAQ may contact our society about this enquiry. Delivery is via Web3Forms, our enquiry delivery processor, to NIRMAQ&rsquo;s email inbox, which is the system of record for enquiries.
               </label>
               <Link href="/privacy">Read the Privacy Notice</Link>.
             </section>

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import feasibilityRouter from "./feasibility";
+import feasibilityRouter, {
+  MAX_CONCURRENT_DOCUMENT_UPLOADS,
+  releaseDocumentUploadSlot,
+  tryAcquireDocumentUploadSlot,
+} from "./feasibility";
 
 function routeMethods(router: unknown) {
   return (
@@ -35,4 +39,15 @@ test("society and authorized admin feasibility routes are registered", () => {
     "POST /admin/feasibility/:id/publish",
   ])
     assert.equal(routes.includes(route), true, `${route} should be registered`);
+});
+
+// Security audit 2026-12-21: upload parsing concurrency is capped.
+test("document upload slots cap concurrent parsing and release cleanly", () => {
+  let acquired = 0;
+  while (tryAcquireDocumentUploadSlot()) acquired += 1;
+  assert.equal(acquired, MAX_CONCURRENT_DOCUMENT_UPLOADS);
+  releaseDocumentUploadSlot();
+  assert.equal(tryAcquireDocumentUploadSlot(), true);
+  for (let i = 0; i < MAX_CONCURRENT_DOCUMENT_UPLOADS; i += 1)
+    releaseDocumentUploadSlot();
 });

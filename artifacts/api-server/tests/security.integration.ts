@@ -250,9 +250,11 @@ try {
       description: "TEST ONLY services",
       website: "https://company.example.invalid",
       publicEmail: "contact@example.invalid",
-      areasServed: ["Mumbai"],
-      locationsServed: ["Mumbai"],
-      services: ["TEST ONLY consulting"],
+      // Role-specific fields only: profile schemas are strict
+      // (security audit 2026-12-21), matching the real client payload.
+      ...(actor.user.role === "DEVELOPER"
+        ? { areasServed: ["Mumbai"] }
+        : { locationsServed: ["Mumbai"], services: ["TEST ONLY consulting"] }),
       specializations: ["Redevelopment"],
       portfolio: [],
       credentials: [
@@ -902,7 +904,6 @@ try {
   const profile = {
     organizationName: "TEST ONLY society profile",
     location: "Mumbai",
-    website: null,
     description: "Test organization description",
   };
   assert.equal(
@@ -938,8 +939,8 @@ try {
   checks++;
   // Prompt H, Task 3.2: a profile update that smuggles in a role must not
   // promote the user. The PUT handler takes the role from the session
-  // (request.auth) and the schema has no role field, so the extra fields
-  // are stripped and the user row keeps its role.
+  // (request.auth); since the 2026-12-21 strict-schema sweep the extra
+  // fields are rejected outright (400) and the user row keeps its role.
   assert.equal(
     (
       await request("/profiles/me", "PUT", a.cookie, {
@@ -949,7 +950,7 @@ try {
         isAdmin: true,
       })
     ).status,
-    200,
+    400,
   );
   checks++;
   assert.equal(
@@ -2228,10 +2229,13 @@ try {
     "logout with a JSON session cookie still clears the cookie",
   );
   checks++;
-  // Global cap, LAST: with the global bucket seeded to 999, a request from
-  // one IP is the 1000th (allowed) and a request from a different IP — IP
-  // rotation — is refused. After this the global bucket is full, so no
-  // further mini-app request may follow.
+  // Global cap, LAST (H4): the global bucket caps ANONYMOUS traffic
+  // only, so an anonymous flood cannot lock out signed-in users.
+  // Seeded to 999: authenticated requests from rotating IPs still pass
+  // (they never charge the global bucket); anonymous requests charge
+  // it — the 1000th is allowed through the limiter (401 from the
+  // route), the 1001st is refused 429. After this the global bucket
+  // is full, so no further mini-app request may follow.
   await seedRateLimitBucket(
     "STANDARD_REQUEST_GLOBAL",
     authRateLimitSubject("global", "standard"),
@@ -2260,8 +2264,31 @@ try {
         "203.0.113.14",
       )
     ).status,
+    200,
+    "authenticated IP rotation is not locked out by the global cap (H4)",
+  );
+  checks++;
+  assert.equal(
+    (await miniRequest("/auth/me", "GET", "", undefined, "203.0.113.15"))
+      .status,
+    401,
+  );
+  checks++;
+  const capped = await miniRequest(
+    "/auth/me",
+    "GET",
+    "",
+    undefined,
+    "203.0.113.16",
+  );
+  assert.equal(
+    capped.status,
     429,
-    "IP rotation does not beat the global cap",
+    "anonymous IP rotation does not beat the global cap",
+  );
+  assert.ok(
+    Number(capped.headers.get("retry-after")) >= 1,
+    "429 carries Retry-After",
   );
   checks++;
   if (previousBlobToken === undefined) delete process.env.BLOB_READ_WRITE_TOKEN;
@@ -2439,7 +2466,7 @@ try {
   // (routes/index.ts), so it is exercised through the mini app.
   const previousCronSecret = process.env.RENOVA_CRON_SECRET;
   const previousVercelCronSecret = process.env.CRON_SECRET;
-  process.env.RENOVA_CRON_SECRET = "TEST-ONLY-cron-secret";
+  process.env.RENOVA_CRON_SECRET = "TEST-ONLY-cron-secret-0123456789abcdef";
   delete process.env.CRON_SECRET;
   try {
     const cronIp = "203.0.113.210";
@@ -2499,7 +2526,7 @@ try {
       tokenHash: "TEST-ONLY-expired-token-hash",
       expiresAt: new Date(Date.now() - 1000),
     });
-    const cronRun = await cronFetch("TEST-ONLY-cron-secret");
+    const cronRun = await cronFetch("TEST-ONLY-cron-secret-0123456789abcdef");
     assert.equal(cronRun.status, 200);
     checks++;
     const cronBody = (await cronRun.json()) as any;
@@ -2708,9 +2735,10 @@ try {
         });
     }
   }
-  // B1 — login: 10 bad logins against a victim's email do not lock the
-  // victim out; the 11th bad login is refused; the victim's correct
-  // password still signs in and clears the failure count.
+  // H1 — login: the per-account bucket is charged before the password
+  // check; after 10 bad logins the budget is spent and even the
+  // correct password is refused (429) until the window passes (the
+  // bucket is cleared directly here to simulate that).
   const v1 = await verifiedUser(
     "b1-victim-login@example.invalid",
     "victim-password-test",
@@ -2747,6 +2775,31 @@ try {
     "the 11th bad login is refused",
   );
   checks++;
+  assert.equal(
+    (
+      await requestAs(
+        "/auth/login",
+        "POST",
+        "",
+        { email: v1.email, password: "victim-password-test" },
+        loginVictimIp,
+      )
+    ).status,
+    429,
+    "the correct password is refused once the budget is spent",
+  );
+  checks++;
+  await db
+    .delete(authRateLimits)
+    .where(
+      and(
+        eq(authRateLimits.action, "LOGIN"),
+        eq(
+          authRateLimits.subjectHash,
+          authRateLimitSubject("account", v1.email),
+        ),
+      ),
+    );
   const v1Login = await requestAs(
     "/auth/login",
     "POST",
@@ -2754,11 +2807,7 @@ try {
     { email: v1.email, password: "victim-password-test" },
     loginVictimIp,
   );
-  assert.equal(
-    v1Login.status,
-    200,
-    "the victim signs in after 10 bad logins against their email",
-  );
+  assert.equal(v1Login.status, 200, "sign-in works after the window");
   checks++;
   const v1Cookie = cookieOf(v1Login);
   assert.equal((await request("/auth/me", "GET", v1Cookie)).status, 200);
@@ -2774,7 +2823,7 @@ try {
       )
     ).status,
     401,
-    "a bad login after the victim's sign-in is a 401 again (count cleared)",
+    "a bad login after sign-in is a 401 again (success cleared the bucket)",
   );
   checks++;
   // B1 — a bad login against an UNKNOWN email charges no per-account
@@ -2932,12 +2981,8 @@ try {
         new URL(link).hash.slice("#reset=".length),
       );
     };
-    // B1 — OTP: 10 wrong codes against one code do not lock the victim
-    // out — the code still verifies. Prompt J Run 4 (N2): the wrong-guess
-    // counter no longer kills the live code, so a resend re-sends the
-    // SAME code (not a rotation) and the victim's original code still
-    // verifies after all 10 wrong guesses. Guessing is bounded by the
-    // VERIFY_EMAIL rate limiters, not by the counter.
+    // H1 — OTP: 5 wrong codes invalidate the issued code; a resend
+    // rotates a fresh code (the capped one is not re-sent).
     const v3 = await unverifiedUserWithOtp("b1-victim-otp@example.invalid");
     const otpAttackerIp = "203.0.113.61";
     const wrongOtp = v3.otp === "000000" ? "000001" : "000000";
@@ -2957,10 +3002,8 @@ try {
       );
       checks++;
     }
-    // Prompt J Run 4 (N2): five wrong guesses no longer exhaust the
-    // code, so a resend re-sends the SAME live code instead of rotating
-    // to a fresh one (the 60 s cooldown is backdated past, as in the
-    // delivery suite).
+    // The capped code is dead, so a resend rotates (the 60 s cooldown
+    // is backdated past, as in the delivery suite).
     await db
       .update(authTokens)
       .set({ createdAt: new Date(Date.now() - 61_000) })
@@ -2983,9 +3026,14 @@ try {
     checks++;
     const secondCode = emailedCode(v3.user.email);
     assert.equal(
-      secondCode,
-      v3.otp,
-      "a resend re-sends the same live code after 5 wrong guesses",
+      (
+        await db
+          .select()
+          .from(authTokens)
+          .where(eq(authTokens.userId, v3.user.id))
+      ).every((row) => row.failedAttempts === 0 || row.usedAt !== null),
+      true,
+      "a resend after the cap rotates to a fresh token",
     );
     checks++;
     const secondWrongOtp = secondCode === "000000" ? "000001" : "000000";
@@ -3024,6 +3072,19 @@ try {
     );
     checks++;
     const thirdCode = emailedCode(v3.user.email);
+    // 10 charged attempts spent the per-account budget; simulate the
+    // window passing, then the rotated code verifies.
+    await db
+      .delete(authRateLimits)
+      .where(
+        and(
+          eq(authRateLimits.action, "VERIFY_EMAIL"),
+          eq(
+            authRateLimits.subjectHash,
+            authRateLimitSubject("account", v3.user.email),
+          ),
+        ),
+      );
     assert.equal(
       (
         await requestAs(
@@ -3035,12 +3096,12 @@ try {
         )
       ).status,
       200,
-      "the victim verifies with the same code after 10 wrong guesses",
+      "the victim verifies with the rotated code",
     );
     checks++;
-    // B1 — seeded-bucket proof for OTP: with the per-account bucket
-    // already at its limit, a wrong code is refused (429) but the right
-    // code still verifies (200).
+    // H1 — seeded-bucket proof for OTP: with the per-account bucket
+    // already at its limit, both wrong and right codes are refused
+    // (429) before any comparison.
     const v3b = await unverifiedUserWithOtp("b1-victim-seed@example.invalid");
     await seedAccountBucket(
       "VERIFY_EMAIL",
@@ -3073,9 +3134,34 @@ try {
           "203.0.113.65",
         )
       ).status,
-      200,
-      "the right code verifies despite a full failure bucket",
+      429,
+      "the right code is refused while the budget is spent",
     );
+    await db
+      .delete(authRateLimits)
+      .where(
+        and(
+          eq(authRateLimits.action, "VERIFY_EMAIL"),
+          eq(
+            authRateLimits.subjectHash,
+            authRateLimitSubject("account", v3b.user.email),
+          ),
+        ),
+      );
+    assert.equal(
+      (
+        await requestAs(
+          "/auth/verify-email",
+          "POST",
+          "",
+          { email: v3b.user.email, otp: v3b.otp },
+          "203.0.113.65",
+        )
+      ).status,
+      200,
+      "the right code verifies after the window",
+    );
+    checks++;
     checks++;
     // B1 — resend reuse: a resend of a still-live code re-sends the
     // SAME code, keeps exactly one live token, and the code from the
@@ -3211,7 +3297,7 @@ try {
           "/auth/reset-password",
           "POST",
           "",
-          { token: resetToken1, password: "reset-password-test" },
+          { token: resetToken1, password: "correct-horse-42" },
           "203.0.113.70",
         )
       ).status,
@@ -3239,7 +3325,7 @@ try {
           "/auth/login",
           "POST",
           "",
-          { email: r.email, password: "reset-password-test" },
+          { email: r.email, password: "correct-horse-42" },
           "203.0.113.70",
         )
       ).status,
@@ -3345,11 +3431,10 @@ try {
   assert.equal(thirdLogin.status, 200);
   checks++;
   const cookie3 = cookieOf(thirdLogin);
-  // B4 — logged-in password change: a wrong current password is refused
-  // (and does not sign the user out); 10 wrong attempts spend the
-  // budget and the 11th is refused; the right current password still
-  // changes it, revokes the calling session, and only the new password
-  // signs in afterwards.
+  // B4/H1 — logged-in password change: a wrong current password is
+  // refused (and does not sign the user out); 10 wrong attempts spend
+  // the budget and further attempts (even correct) are refused until
+  // the window passes; then the change revokes the calling session.
   assert.equal(
     (
       await request(
@@ -3409,8 +3494,35 @@ try {
         },
       )
     ).status,
+    429,
+    "the right current password is refused while the budget is spent",
+  );
+  checks++;
+  await db
+    .delete(authRateLimits)
+    .where(
+      and(
+        eq(authRateLimits.action, "CHANGE_PASSWORD"),
+        eq(
+          authRateLimits.subjectHash,
+          authRateLimitSubject("account", s.email),
+        ),
+      ),
+    );
+  assert.equal(
+    (
+      await request(
+        "/auth/change-password",
+        "POST",
+        cookie3,
+        {
+          currentPassword: "victim-password-test",
+          password: "new-password-test",
+        },
+      )
+    ).status,
     200,
-    "the right current password changes it despite the spent budget",
+    "the right current password changes it after the window",
   );
   checks++;
   assert.equal(

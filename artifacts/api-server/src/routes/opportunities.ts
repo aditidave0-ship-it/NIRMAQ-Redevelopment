@@ -28,7 +28,13 @@ import {
   assertOpportunitySubmittable,
   interestStateForReview,
 } from "../lib/opportunity-policy";
-import { parseListPagination } from "../lib/pagination";
+import {
+  parseListPagination,
+  paginationLimit,
+  paginationOffset,
+  LIST_PAGE_LIMIT_MAX,
+} from "../lib/pagination";
+import { parseEmptyBody } from "../lib/validation";
 
 const router: IRouter = Router();
 const opportunityInput = z.object({
@@ -39,22 +45,34 @@ const opportunityInput = z.object({
   buildingAge: z.number().int().nonnegative().max(200).optional(),
   siteArea: z.string().trim().max(80).optional(),
   publish: z.boolean().default(false),
-});
+}).strict();
+// The editor sends one payload shape for create and update, including
+// `publish` on PATCH (publishing itself is the separate submit
+// endpoint). Accept and ignore it here — validated as a boolean —
+// rather than 400ing the real client; truly unknown fields reject.
 const opportunityUpdateInput = opportunityInput
-  .omit({ publish: true })
   .partial()
   .refine(
-    (value) => Object.keys(value).length > 0,
+    (value) =>
+      Object.keys(value).some((key) => key !== "publish"),
     "Provide at least one update",
   );
-const discoveryQuery = z.object({
-  q: z.string().trim().max(160).optional(),
-  location: z.string().trim().max(180).optional(),
-});
-const interestInput = z.object({
-  message: z.string().trim().max(2000).optional(),
-});
-const reviewInput = z.object({ status: z.enum(INTEREST_REVIEW_STATUSES) });
+const discoveryQuery = z
+  .object({
+    q: z.string().trim().max(160).optional(),
+    location: z.string().trim().max(180).optional(),
+    limit: paginationLimit(LIST_PAGE_LIMIT_MAX),
+    offset: paginationOffset,
+  })
+  .strict();
+const interestInput = z
+  .object({
+    message: z.string().trim().max(2000).optional(),
+  })
+  .strict();
+const reviewInput = z
+  .object({ status: z.enum(INTEREST_REVIEW_STATUSES) })
+  .strict();
 
 const publicOpportunityFields = {
   id: opportunities.id,
@@ -85,7 +103,10 @@ router.get(
       const input = discoveryQuery.parse(request.query);
       // Prompt J Run 2 follow-up, Task 9 (B8): paginate — no list endpoint
       // returns an unbounded payload.
-      const pagination = parseListPagination(request.query);
+      const pagination = parseListPagination({
+        limit: input.limit,
+        offset: input.offset,
+      });
       const database = getDb();
       const filters = [eq(opportunities.status, "PUBLISHED")];
       if (input.q)
@@ -380,6 +401,7 @@ router.post(
   requireRole("SOCIETY"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       const opportunityId = z.string().uuid().parse(request.params.id);
       const database = getDb();
       const [owned] = await database
@@ -446,6 +468,7 @@ router.post(
   requireRole("ADMIN"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       const opportunityId = z.string().uuid().parse(request.params.id);
       const database = getDb();
       const [row] = await database
@@ -494,6 +517,7 @@ router.post(
   requireRole("SOCIETY"),
   async (request, response, next) => {
     try {
+      parseEmptyBody(request.body);
       const opportunityId = z.string().uuid().parse(request.params.id);
       const database = getDb();
       const [owned] = await database

@@ -4,6 +4,7 @@ import {
   authRateLimitSubject,
   rateLimitWindowStart,
   tooManyRequestsError,
+  retryAfterSecondsForWindow,
   AUTH_RATE_LIMIT_POLICIES,
 } from "./auth-rate-limit";
 
@@ -88,4 +89,19 @@ test("tooManyRequestsError is the single 429 refusal shape", () => {
   assert.equal(error.message, "Too many requests. Please try again later.");
   assert.equal(error.status, 429);
   assert.equal(error.code, "RATE_LIMITED");
+});
+
+// Security audit 2026-12-21: 429s carry an honest Retry-After.
+test("retry-after counts down to the window rollover", () => {
+  const policy = { limit: 10, windowMs: 15 * 60 * 1000 };
+  assert.equal(
+    retryAfterSecondsForWindow(policy, new Date("2026-01-01T00:14:00Z")),
+    60,
+  );
+  assert.equal(
+    retryAfterSecondsForWindow(policy, new Date("2026-01-01T00:00:00Z")),
+    900,
+  );
+  assert.equal(tooManyRequestsError(42).retryAfterSeconds, 42);
+  assert.equal(tooManyRequestsError().retryAfterSeconds, 60);
 });
