@@ -9,6 +9,7 @@ import {
   type EnquiryEmailJobSummary,
 } from "../lib/enquiry-email-jobs";
 import { isValidCronSecret } from "./rate-limit-maintenance";
+import { sendOperationalAlert } from "../lib/alerts";
 const router: IRouter = Router();
 
 const JOB_STATUSES = [
@@ -29,6 +30,18 @@ export function buildEnquiryEmailJobStatusCounts(
     if (row.status in counts)
       counts[row.status as (typeof JOB_STATUSES)[number]] = row.value;
   return counts;
+}
+
+// Optional owner alert webhook (default OFF, lib/alerts.ts): a run
+// that leaves jobs needing a human (MANUAL_REVIEW) or blocked on mail
+// configuration (NOT_CONFIGURED) is exactly the silent-failure case
+// monitoring exists to surface. Counts only, never enquiry data.
+export async function alertOnEmailJobsAttention(
+  summary: EnquiryEmailJobSummary,
+  alert: typeof sendOperationalAlert = sendOperationalAlert,
+): Promise<void> {
+  if (summary.manualReview === 0 && summary.notConfigured === 0) return;
+  await alert("enquiry_email_jobs_attention", summaryCounts(summary));
 }
 
 function summaryCounts(summary: EnquiryEmailJobSummary) {
@@ -97,6 +110,7 @@ router.post(
         entityId: null,
         metadata: summaryCounts(summary),
       });
+      await alertOnEmailJobsAttention(summary);
       return res.json({
         jobs: summary.jobs,
         summary: summaryCounts(summary),
@@ -122,6 +136,7 @@ export type EnquiryEmailJobsCronDeps = {
   }) => boolean;
   processJobs?: () => Promise<EnquiryEmailJobSummary>;
   audit?: (summary: EnquiryEmailJobSummary) => Promise<void>;
+  alert?: (summary: EnquiryEmailJobSummary) => Promise<void>;
 };
 
 export async function handleEnquiryEmailJobsCron(
@@ -155,6 +170,7 @@ export async function handleEnquiryEmailJobsCron(
           entityId: null,
           metadata: summaryCounts(run),
         })))(summary);
+    await (deps.alert ?? alertOnEmailJobsAttention)(summary);
     return res.json({
       summary: summaryCounts(summary),
       notice: "ACCEPTED means provider acceptance, not inbox delivery.",

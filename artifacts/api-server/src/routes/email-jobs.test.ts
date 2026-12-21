@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import emailJobsRouter, {
+  alertOnEmailJobsAttention,
   buildEnquiryEmailJobStatusCounts,
   handleEnquiryEmailJobsCron,
 } from "./email-jobs";
@@ -156,4 +157,69 @@ test("status counts default every known status to zero", () => {
       MANUAL_REVIEW: 0,
     },
   );
+});
+
+test("email-job alert fires only when a run needs human attention", async () => {
+  const seen: unknown[] = [];
+  const alert = async (event: string, details: unknown) => {
+    seen.push({ event, details });
+    return { sent: true, reason: "sent" as const };
+  };
+  const base = {
+    processed: 2,
+    accepted: 2,
+    retry: 0,
+    notConfigured: 0,
+    manualReview: 0,
+    jobs: [],
+  };
+  await alertOnEmailJobsAttention(base, alert as never);
+  assert.equal(seen.length, 0);
+  await alertOnEmailJobsAttention(
+    { ...base, processed: 3, accepted: 1, manualReview: 1, notConfigured: 1 },
+    alert as never,
+  );
+  assert.deepEqual(seen, [
+    {
+      event: "enquiry_email_jobs_attention",
+      details: {
+        processed: 3,
+        accepted: 1,
+        retry: 0,
+        notConfigured: 1,
+        manualReview: 1,
+      },
+    },
+  ]);
+});
+
+test("cron run passes its summary to the alert hook", async () => {
+  const env = { RENOVA_CRON_SECRET: "TEST-ONLY-cron-secret" };
+  let alerted: unknown;
+  const { res, result } = mockResponse();
+  await handleEnquiryEmailJobsCron(
+    requestWith({ authorization: "Bearer TEST-ONLY-cron-secret" }),
+    res,
+    (error) => {
+      throw error;
+    },
+    {
+      isValidSecret: (request) =>
+        isValidCronSecret(request, env as NodeJS.ProcessEnv),
+      processJobs: async () => ({
+        processed: 1,
+        accepted: 0,
+        retry: 0,
+        notConfigured: 0,
+        manualReview: 1,
+        jobs: [],
+      }),
+      audit: async () => {},
+      alert: async (summary) => {
+        alerted = summary;
+      },
+    },
+  );
+  assert.equal(result.statusCode, 200);
+  assert.equal((alerted as { manualReview: number }).manualReview, 1);
 });

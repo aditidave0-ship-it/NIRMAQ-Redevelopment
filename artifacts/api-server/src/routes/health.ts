@@ -3,6 +3,7 @@ import { HealthCheckResponse } from "@workspace/api-zod";
 import { sql } from "drizzle-orm";
 import { requireDb } from "@workspace/db";
 import { logger } from "../lib/logger";
+import { sendOperationalAlert } from "../lib/alerts";
 
 const router: IRouter = Router();
 
@@ -55,6 +56,13 @@ router.get("/readyz", async (_req, res) => {
       { errName: (error as Error)?.name },
       "Readiness check failed; database is not ready",
     );
+    // Optional owner alert webhook, default OFF and throttled per
+    // instance (lib/alerts.ts). Awaited only on this already-failing
+    // path and time-bounded there; it never throws into the probe.
+    await sendOperationalAlert("readyz_failed", {
+      check: "readyz",
+      status: 503,
+    });
     res
       .status(503)
       .json({ status: "unavailable", error: "Database is not ready" });
