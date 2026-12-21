@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "wouter";
 import {
@@ -23,8 +23,9 @@ import {
 import {
   PHONE_PATTERN,
   focusFirstFieldError,
-  type FieldErrors,
+  sanitizeFieldValue,
 } from "../lib/validation";
+import { useLiveValidation } from "../lib/use-live-validation";
 import type {
   IntakeFormValues,
   LandOwnership,
@@ -99,11 +100,11 @@ function ChoiceGroup<T extends string>({
 export function IntakeFormPage() {
   const [values, setValues] = useState<IntakeFormValues>(EMPTY_INTAKE_FORM);
   const [errors, setErrors] = useState<string[]>([]);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
   const submittingRef = useRef(false);
   const fieldError = (field: string) =>
     fieldErrors[field] ? (
-      <span className="experience-field-error" id={`intake-${field}-error`}>
+      <span className="experience-field-error" role="alert" aria-live="polite" id={`intake-${field}-error`}>
         {fieldErrors[field]}
       </span>
     ) : null;
@@ -122,8 +123,16 @@ export function IntakeFormPage() {
     key: K,
     value: IntakeFormValues[K],
   ) {
-    setValues((current) => ({ ...current, [key]: value }));
+    const clean =
+      typeof value === "string" ? sanitizeFieldValue(key, value) : value;
+    setValues((current) => ({ ...current, [key]: clean }));
   }
+  const validateIntake = useCallback(
+    (current: IntakeFormValues) => validateIntakeFormFields(current),
+    [],
+  );
+  const live = useLiveValidation(values, validateIntake, values.website);
+  const fieldErrors = live.errors;
 
   function toggleDocument(id: string) {
     setValues((current) => ({
@@ -138,7 +147,7 @@ export function IntakeFormPage() {
     event.preventDefault();
     if (submittingRef.current) return; // prevent double submit
     const fields = validateIntakeFormFields(values);
-    setFieldErrors(fields);
+    live.markAllTouched();
     if (Object.keys(fields).length > 0) {
       setErrors(Object.values(fields));
       setSubmitError(null);
@@ -272,6 +281,7 @@ export function IntakeFormPage() {
           <form
             className="experience-intake-form"
             onSubmit={handleSubmit}
+            onBlurCapture={live.onBlurCapture} onChangeCapture={live.onChangeCapture}
             noValidate
           >
             {errors.length > 0 && (
@@ -661,11 +671,15 @@ export function IntakeFormPage() {
             <button
               type="submit"
               className="experience-button no-print"
-              disabled={submitting}
+              disabled={submitting || !live.isValid}
+              aria-describedby={!live.isValid ? "intake-submit-hint" : undefined}
             >
               {submitting ? "Sending…" : "Send to NIRMAQ"}
               <ArrowRight size={16} />
             </button>
+            {!live.isValid && !submitting && (
+              <p className="submit-hint" id="intake-submit-hint">Complete the required fields correctly and tick consent to send. Fields marked * are required; everything else is optional.</p>
+            )}
           </form>
         )}
       </main>

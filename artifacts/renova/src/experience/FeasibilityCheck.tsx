@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "wouter";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
@@ -11,8 +11,9 @@ import {
 import {
   PHONE_PATTERN,
   focusFirstFieldError,
-  type FieldErrors,
+  sanitizeFieldValue,
 } from "../lib/validation";
+import { useLiveValidation } from "../lib/use-live-validation";
 import type { SocietyStep1Details } from "./feasibility-check";
 
 /**
@@ -32,11 +33,11 @@ export function FeasibilityCheckPage() {
   const [details, setDetails] =
     useState<SocietyStep1Details>(EMPTY_SOCIETY_STEP1);
   const [errors, setErrors] = useState<string[]>([]);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+
   const submittingRef = useRef(false);
   const fieldError = (field: string) =>
     fieldErrors[field] ? (
-      <span className="experience-field-error" id={`step1-${field}-error`}>
+      <span className="experience-field-error" role="alert" aria-live="polite" id={`step1-${field}-error`}>
         {fieldErrors[field]}
       </span>
     ) : null;
@@ -52,14 +53,24 @@ export function FeasibilityCheckPage() {
     field: Exclude<keyof SocietyStep1Details, "consent">,
     value: string,
   ) {
-    setDetails((current) => ({ ...current, [field]: value }));
+    setDetails((current) => ({
+      ...current,
+      [field]: sanitizeFieldValue(field, value),
+    }));
   }
+
+  const validateStep1 = useCallback(
+    (current: SocietyStep1Details) => validateSocietyStep1Fields(current),
+    [],
+  );
+  const live = useLiveValidation(details, validateStep1, details.website);
+  const fieldErrors = live.errors;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submittingRef.current) return; // prevent double submit
     const fields = validateSocietyStep1Fields(details);
-    setFieldErrors(fields);
+    live.markAllTouched();
     setErrors(Object.values(fields));
     setSendError(null);
     if (Object.keys(fields).length > 0) {
@@ -138,7 +149,8 @@ export function FeasibilityCheckPage() {
               </p>
             </div>
           ) : (
-            <form className="experience-tentative-card" onSubmit={handleSubmit} noValidate>
+            <form className="experience-tentative-card" onSubmit={handleSubmit} onBlurCapture={live.onBlurCapture} onChangeCapture={live.onChangeCapture} noValidate>
+              <p className="field-hint">Fields marked <span className="required-mark" aria-hidden="true">*</span> are required; everything else is optional.</p>
               <h2>Your building</h2>
               <div className="experience-form-row">
                 <label>
@@ -369,11 +381,15 @@ export function FeasibilityCheckPage() {
               <button
                 type="submit"
                 className="experience-button"
-                disabled={sending}
+                disabled={sending || !live.isValid}
+                aria-describedby={!live.isValid ? "step1-submit-hint" : undefined}
               >
                 {sending ? "Sending enquiry…" : "Send enquiry to NIRMAQ"}
                 <ArrowRight size={16} />
               </button>
+              {!live.isValid && !sending && (
+                <p className="submit-hint" id="step1-submit-hint">Complete the required fields correctly and tick consent to send.</p>
+              )}
               <p className="experience-step-note">
                 Prefer to give everything in one place?{" "}
                 <Link href="/feasibility-dashboard">

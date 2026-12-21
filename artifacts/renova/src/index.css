@@ -443,7 +443,7 @@
   --orange-deep: #1672ae;
   --green: #26866f;
   --red: #c14f4a;
-  --font-display: var(--app-font-sans);
+  --font-display: var(--nq-font-display);
 }
 
 * { box-sizing: border-box; }

@@ -323,6 +323,9 @@ export function validateEnquiryFields(
         required: true,
       }),
     );
+  if ("name" in input && !errors.name && !isValidPersonName(input.name))
+    errors.name =
+      "Please enter your name using letters, spaces, dots, apostrophes or hyphens only.";
   if ("email" in input) check("email", validateEmailField(input.email));
   if ("phone" in input) check("phone", validatePhoneField(input.phone));
   if ("organizationName" in input)
@@ -335,6 +338,13 @@ export function validateEnquiryFields(
         required: true,
       }),
     );
+  if (
+    "organizationName" in input &&
+    !errors.organizationName &&
+    !isValidOrganizationName(input.organizationName)
+  )
+    errors.organizationName =
+      "Please enter the organization name using letters, numbers and common punctuation only.";
   if ("city" in input)
     check(
       "city",
@@ -345,6 +355,9 @@ export function validateEnquiryFields(
         required: true,
       }),
     );
+  if ("city" in input && !errors.city && !isValidCityName(input.city))
+    errors.city =
+      "Please enter your city using letters, spaces, dots, apostrophes or hyphens only.";
   if ("actorType" in input)
     check(
       "actorType",
@@ -422,4 +435,111 @@ export function focusFirstFieldError(
       return;
     }
   }
+}
+
+/* ---- Live validation (21 Dec 2026): regexes, sanitisers, form state ---- */
+
+/** Person names: letters (any script), spaces, dots, apostrophes, hyphens. */
+export const PERSON_NAME_PATTERN = /^[\p{L}][\p{L}\s.'-]*$/u;
+/** City names: same alphabet as person names. */
+export const CITY_PATTERN = /^[\p{L}][\p{L}\s.,'-]*$/u;
+/** Organisation/society names also allow digits and common punctuation. */
+export const ORGANIZATION_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}\s.,'&()/-]*$/u;
+
+export function isValidPersonName(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim().length >= 2 &&
+    value.trim().length <= FIELD_LIMITS.name &&
+    PERSON_NAME_PATTERN.test(value.trim())
+  );
+}
+
+export function isValidCityName(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim().length >= 2 &&
+    value.trim().length <= FIELD_LIMITS.city &&
+    CITY_PATTERN.test(value.trim())
+  );
+}
+
+export function isValidOrganizationName(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    value.trim().length >= 2 &&
+    value.trim().length <= FIELD_LIMITS.organizationName &&
+    ORGANIZATION_PATTERN.test(value.trim())
+  );
+}
+
+const SANITIZERS: Record<string, (value: string) => string> = {
+  // Phone: digits, leading +, spaces and ()-. only.
+  phone: (v) => v.replace(/[^\d+ ()-]/g, "").replace(/(?!^)\+/g, ""),
+  contactPhone: (v) => v.replace(/[^\d+ ()-]/g, "").replace(/(?!^)\+/g, ""),
+  // Names/city: letters, spaces, dots, apostrophes, hyphens.
+  name: (v) => v.replace(/[^\p{L}\s.'-]/gu, ""),
+  contactName: (v) => v.replace(/[^\p{L}\s.'-]/gu, ""),
+  city: (v) => v.replace(/[^\p{L}\s.,'-]/gu, ""),
+  // Email: no spaces or control characters.
+  email: (v) => v.replace(/[\s\u0000-\u001f\u007f]/g, ""),
+  contactEmail: (v) => v.replace(/[\s\u0000-\u001f\u007f]/g, ""),
+  // Experience / counts: digits only.
+  experience: (v) => v.replace(/\D/g, "").slice(0, 2),
+  experienceYears: (v) => v.replace(/\D/g, "").slice(0, 2),
+};
+
+/**
+ * Live input filtering as the user types: strips characters that can
+ * never be valid for the field and removes control characters from
+ * every field. Unknown fields pass through minus control chars
+ * (message keeps newlines/tabs).
+ */
+export function sanitizeFieldValue(field: string, value: string): string {
+  const sanitizer = SANITIZERS[field];
+  if (sanitizer) return sanitizer(value);
+  if (field === "message")
+    return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  return value.replace(/[\u0000-\u001f\u007f]/g, "");
+}
+
+/** A form may be submitted only with zero errors and an empty honeypot. */
+export function isFormValid(
+  errors: FieldErrors,
+  honeypot?: unknown,
+): boolean {
+  if (typeof honeypot === "string" && honeypot.trim() !== "") return false;
+  return Object.keys(errors).length === 0;
+}
+
+export type LiveValidationResult = {
+  errors: FieldErrors;
+  isValid: boolean;
+};
+
+/**
+ * Live-state validation for enquiry forms: run on every change/blur,
+ * use `isValid` to enable/disable submit, show `errors[field]` once
+ * the field is touched. Submit re-runs the same check as backstop.
+ */
+export function validateLiveEnquiry(
+  input: EnquiryFieldInput & { website?: unknown },
+  options: { messageMin?: number; messageMax?: number } = {},
+): LiveValidationResult {
+  const errors = validateEnquiryFields(input, options);
+  return { errors, isValid: isFormValid(errors, input.website) };
+}
+
+/** Character counter state for length-limited fields. */
+export function characterCounter(
+  value: string,
+  max: number,
+): { count: number; max: number; remaining: number; nearLimit: boolean } {
+  const count = value.length;
+  return {
+    count,
+    max,
+    remaining: Math.max(0, max - count),
+    nearLimit: count >= max * 0.9,
+  };
 }

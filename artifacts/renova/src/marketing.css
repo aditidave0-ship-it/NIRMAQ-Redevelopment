@@ -1518,7 +1518,7 @@ html { scroll-behavior: smooth; }
   --renova-sky: #44b8f4;
   --renova-ice: #dff4ff;
   --renova-white: #f8fcff;
-  --font-display: var(--app-font-sans);
+  --font-display: var(--nq-font-display);
 }
 
 .stitch-site.intro-active > header,

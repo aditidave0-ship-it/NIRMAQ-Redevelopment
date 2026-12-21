@@ -35,13 +35,17 @@ import { sendRequirementEnquiry } from "./experience/requirement-enquiry";
 import { submitWeb3FormsEnquiry } from "./lib/web3forms";
 import {
   PHONE_PATTERN,
+  characterCounter,
   focusFirstFieldError,
+  sanitizeFieldValue,
   validateEnquiryFields,
   type FieldErrors,
 } from "./lib/validation";
+import { useLiveValidation } from "./lib/use-live-validation";
 import {
   lazy,
   Suspense,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -109,6 +113,7 @@ import {
 import "./index.css";
 import "./marketing.css";
 import "./requirement.css";
+import "./ui-consistency.css";
 
 const queryClient = new QueryClient();
 const LiveWorkspace = lazy(() =>
@@ -2119,11 +2124,10 @@ function NetworkRegistrationPage({
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const submittingRef = useRef(false);
   const fieldError = (field: string) =>
     fieldErrors[field] ? (
-      <span className="working-field-error" id={`registration-${field}-error`}>
+      <span className="working-field-error" role="alert" aria-live="polite" id={`registration-${field}-error`}>
         {fieldErrors[field]}
       </span>
     ) : null;
@@ -2146,7 +2150,35 @@ function NetworkRegistrationPage({
     website: "",
   });
   const setField = (key: keyof typeof form, value: string | boolean) =>
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm((current) => ({
+      ...current,
+      [key]: typeof value === "string" ? sanitizeFieldValue(key, value) : value,
+    }));
+  const validateRegistration = useCallback(
+    (current: typeof form) => {
+      const errors = validateEnquiryFields({
+        name: current.name,
+        organizationName: current.organisation,
+        email: current.email,
+        phone: current.phone,
+        city: current.city,
+        actorType: role === "Contact" ? current.interest : role,
+        subject: `${role} registration enquiry`,
+        message: current.message,
+        experienceYears:
+          role === "Contact" ? null : current.experience === "" ? "" : Number(current.experience),
+        consent: current.consent,
+      });
+      const mapped: FieldErrors = {};
+      for (const [key, message] of Object.entries(errors))
+        mapped[key === "organizationName" ? "organisation" : key === "actorType" ? "interest" : key === "experienceYears" ? "experience" : key] = message;
+      return mapped;
+    },
+    [role],
+  );
+  const live = useLiveValidation(form, validateRegistration, form.website);
+  const fieldErrors = live.errors;
+  const messageCounter = characterCounter(form.message, 5000);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submittingRef.current) return; // prevent double submit
@@ -2168,7 +2200,7 @@ function NetworkRegistrationPage({
     const mapped: FieldErrors = {};
     for (const [key, message] of Object.entries(errors))
       mapped[key === "organizationName" ? "organisation" : key === "actorType" ? "interest" : key === "experienceYears" ? "experience" : key] = message;
-    setFieldErrors(mapped);
+    live.markAllTouched();
     setSubmitError("");
     if (Object.keys(mapped).length > 0) {
       focusFirstFieldError(event.currentTarget, mapped);
@@ -2240,7 +2272,7 @@ function NetworkRegistrationPage({
             </p>
           </div>
         </section>
-        <form className="working-form" onSubmit={submit} noValidate>
+        <form className="working-form" onSubmit={submit} onBlurCapture={live.onBlurCapture} onChangeCapture={live.onChangeCapture} noValidate>
           <div className="working-form-heading">
             <span>NIRMAQ intake</span>
             <h2>
@@ -2351,7 +2383,8 @@ function NetworkRegistrationPage({
                 onChange={(event) => setField("message", event.target.value)}
                 placeholder="Tell us about your projects, requirement or the opportunity you are looking for."
               />
-            {fieldError("message")}</label>
+            {fieldError("message")}
+              <span className={`field-counter${messageCounter.nearLimit ? " field-counter--near" : ""}`}>{messageCounter.count} / {messageCounter.max} characters (minimum 10)</span></label>
             {/* Honeypot: hidden from people, filled only by bots. */}
             <div aria-hidden="true" style={{ display: "none" }}>
               <label>
@@ -2374,7 +2407,7 @@ function NetworkRegistrationPage({
                 type="checkbox"
                 name="consent" {...invalid("consent")}
                 checked={form.consent}
-                onChange={(event) => setField("consent", event.target.checked)}
+                onChange={(event) => { setField("consent", event.target.checked); live.markTouched("consent"); }}
               />
               <span>
                 I confirm these details are accurate and permit NIRMAQ to
@@ -2386,10 +2419,14 @@ function NetworkRegistrationPage({
           <button
             type="submit"
             className="stitch-primary-button"
-            disabled={submitting}
+            disabled={submitting || !live.isValid}
+            aria-describedby={!live.isValid ? "registration-submit-hint" : undefined}
           >
             {submitting ? "Submitting…" : "Submit to NIRMAQ"} <Send size={15} />
           </button>
+          {!live.isValid && !submitting && (
+            <p className="submit-hint" id="registration-submit-hint">Complete the required fields correctly and tick consent to submit.</p>
+          )}
         </form>
       </main>
     </div>

@@ -6,7 +6,7 @@
   --lavender: #eeebf7;
   background: var(--cream);
   color: var(--ink);
-  font-family: Inter, system-ui, sans-serif;
+  font-family: var(--nq-font-sans);
   line-height: 1.6;
   min-height: 100vh;
 }
@@ -52,7 +52,7 @@
   border-bottom: 1px solid #e4dfd4;
   position: relative;
   z-index: 30;
-  font-family: Inter, system-ui, sans-serif;
+  font-family: var(--nq-font-sans);
 }
 .experience-header-inner {
   width: min(1280px, calc(100% - 64px));
