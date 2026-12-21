@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { CONTACT_EMAIL } from "../brand";
+import { submitWeb3FormsEnquiry } from "../lib/web3forms";
 import { ExperienceHeader, ExperienceFooter } from "./Header";
 export function ContactForm() {
   const [busy, setBusy] = useState(false),
@@ -13,30 +14,21 @@ export function ContactForm() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/enquiries", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: data.get("name"),
-          organizationName: data.get("organizationName"),
-          email: data.get("email"),
-          phone: data.get("phone"),
-          city: data.get("city"),
-          actorType: data.get("actorType"),
-          message: `${data.get("subject")}\n\n${data.get("message")}`,
-          consent: data.get("consent") === "on",
-          website: data.get("website") ?? "",
-        }),
+      if (data.get("consent") !== "on")
+        throw new Error("Consent is required to submit an enquiry.");
+      const reference = await submitWeb3FormsEnquiry({
+        name: String(data.get("name") ?? ""),
+        organizationName: String(data.get("organizationName") ?? ""),
+        email: String(data.get("email") ?? ""),
+        phone: String(data.get("phone") ?? ""),
+        city: String(data.get("city") ?? ""),
+        actorType: String(data.get("actorType") ?? "Contact"),
+        subject: String(data.get("subject") ?? "Website enquiry"),
+        message: String(data.get("message") ?? ""),
+        source: "WEBSITE_CONTACT_FORM",
+        website: String(data.get("website") ?? ""),
       });
-      const result = await response.json().catch(() => null);
-      if (!response.ok || typeof result?.reference !== "string")
-        throw new Error(
-          typeof result?.error === "string"
-            ? result.error
-            : "Your enquiry could not be saved. Please try again.",
-        );
-      setReference(result.reference);
+      setReference(reference);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to send enquiry.",
@@ -53,7 +45,7 @@ export function ContactForm() {
         <p>
           Reference: <strong>{reference}</strong>. Keep this for your records.
         </p>
-        <p>Your request has been saved for the NIRMAQ team to review.</p>
+        <p>Your enquiry has been emailed to the NIRMAQ team at info@nirmaq.in.</p>
         <button className="experience-button" onClick={() => setReference("")}>
           Send another enquiry
         </button>
