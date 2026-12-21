@@ -1,24 +1,51 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, CheckCircle2 } from "lucide-react";
 import { Link } from "wouter";
 import { CONTACT_EMAIL } from "../brand";
 import { submitWeb3FormsEnquiry } from "../lib/web3forms";
 import {
   PHONE_PATTERN,
+  characterCounter,
   focusFirstFieldError,
+  sanitizeFieldValue,
   validateEnquiryFields,
-  type FieldErrors,
 } from "../lib/validation";
+import { useLiveValidation } from "../lib/use-live-validation";
 import { ExperienceHeader, ExperienceFooter } from "./Header";
 export function ContactForm() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [fieldErrors, setFieldErrors] = useState<FieldErrors>({}),
-    [reference, setReference] = useState("");
+    [reference, setReference] = useState(""),
+    [values, setValues] = useState({
+      name: "", organizationName: "", email: "", phone: "",
+      city: "Mumbai", actorType: "Housing Society",
+      subject: typeof window === "undefined" ? "" :
+        (new URLSearchParams(window.location.search).get("subject") ?? ""),
+      message: "", consent: false, website: "",
+    });
   const submittingRef = useRef(false);
+  const validate = useCallback(
+    (v: typeof values) => validateEnquiryFields(v, { messageMax: 4800 }),
+    [],
+  );
+  const live = useLiveValidation(values, validate, values.website);
+  const fieldErrors = live.errors;
+  const messageCounter = characterCounter(values.message, 4800);
+  function handleChange(event: FormEvent<HTMLFormElement>) {
+    const target = event.target as HTMLInputElement;
+    if (!target.name) return;
+    if (target.type === "checkbox") {
+      setValues((v) => ({ ...v, [target.name]: target.checked }));
+      live.markTouched(target.name);
+      return;
+    }
+    const clean = sanitizeFieldValue(target.name, target.value);
+    if (clean !== target.value) target.value = clean;
+    setValues((v) => ({ ...v, [target.name]: clean }));
+  }
   const fieldError = (field: string) =>
     fieldErrors[field] ? (
-      <span className="experience-field-error" id={`contact-${field}-error`}>
+      <span className="experience-field-error" role="alert" aria-live="polite" id={`contact-${field}-error`}>
         {fieldErrors[field]}
       </span>
     ) : null;
@@ -46,7 +73,7 @@ export function ContactForm() {
     };
     // Proper client validation before Web3Forms — not HTML5 alone.
     const errors = validateEnquiryFields(enquiry, { messageMax: 4800 });
-    setFieldErrors(errors);
+    live.markAllTouched();
     setError("");
     if (Object.keys(errors).length > 0) {
       focusFirstFieldError(form, errors);
@@ -86,10 +113,11 @@ export function ContactForm() {
       </div>
     );
   return (
-    <form className="experience-contact-form" onSubmit={submit} noValidate>
+    <form className="experience-contact-form" onSubmit={submit} onChange={handleChange} onBlurCapture={live.onBlurCapture} noValidate>
+      <p className="field-hint">Fields marked <span className="required-mark" aria-hidden="true">*</span> are required.</p>
       <div className="experience-form-row">
         <label>
-          Name
+          <span>Name <span className="required-mark" aria-hidden="true">*</span></span>
           <input
             name="name"
             {...invalid("name")}
@@ -100,7 +128,7 @@ export function ContactForm() {
           />
         {fieldError("name")}</label>
         <label>
-          Email
+          <span>Email <span className="required-mark" aria-hidden="true">*</span></span>
           <input
             name="email"
             {...invalid("email")}
@@ -113,7 +141,7 @@ export function ContactForm() {
       </div>
       <div className="experience-form-row">
         <label>
-          Phone
+          <span>Phone <span className="required-mark" aria-hidden="true">*</span></span>
           <input
             name="phone"
             {...invalid("phone")}
@@ -127,7 +155,7 @@ export function ContactForm() {
           />
         {fieldError("phone")}</label>
         <label>
-          Society / organization / practice
+          <span>Society / organization / practice <span className="required-mark" aria-hidden="true">*</span></span>
           <input
             name="organizationName"
             {...invalid("organizationName")}
@@ -140,7 +168,7 @@ export function ContactForm() {
       </div>
       <div className="experience-form-row">
         <label>
-          I am a
+          <span>I am a <span className="required-mark" aria-hidden="true">*</span></span>
           <select name="actorType" defaultValue="Housing Society" required {...invalid("actorType")}>
             <option>Housing Society</option>
             <option>Developer</option>
@@ -151,7 +179,7 @@ export function ContactForm() {
           </select>
         </label>
         <label>
-          City
+          <span>City <span className="required-mark" aria-hidden="true">*</span></span>
           <input
             name="city"
             {...invalid("city")}
@@ -164,7 +192,7 @@ export function ContactForm() {
         {fieldError("city")}</label>
       </div>
       <label>
-        Subject / Requirement
+        <span>Subject / Requirement <span className="required-mark" aria-hidden="true">*</span></span>
         <input
           name="subject"
             {...invalid("subject")}
@@ -182,7 +210,7 @@ export function ContactForm() {
         />
       {fieldError("subject")}</label>
       <label>
-        Message
+        <span>Message <span className="required-mark" aria-hidden="true">*</span></span>
         <textarea
           name="message"
             {...invalid("message")}
@@ -192,7 +220,8 @@ export function ContactForm() {
           rows={4}
           placeholder="Tell us about your society, requirement or question."
         />
-      {fieldError("message")}</label>
+      {fieldError("message")}
+        <span className={`field-counter${messageCounter.nearLimit ? " field-counter--near" : ""}`} aria-live="off">{messageCounter.count} / {messageCounter.max} characters (minimum 10)</span></label>
       {/* Honeypot: hidden from people, filled only by bots. The API
           rejects any submission where this has a value. */}
       <div aria-hidden="true" style={{ display: "none" }}>
@@ -216,10 +245,13 @@ export function ContactForm() {
           {error}
         </p>
       )}
-      <button className="experience-button" disabled={busy} type="submit">
+      <button className="experience-button" disabled={busy || !live.isValid} type="submit" aria-describedby={!live.isValid ? "contact-submit-hint" : undefined}>
         {busy ? "Sending enquiry…" : "Send enquiry"}
         <ArrowRight size={17} />
       </button>
+      {!live.isValid && !busy && (
+        <p className="submit-hint" id="contact-submit-hint">Complete the required fields correctly and tick consent to send.</p>
+      )}
       <p>
         Prefer email? Write to us at{" "}
         <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.

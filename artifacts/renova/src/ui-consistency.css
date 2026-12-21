@@ -1,0 +1,383 @@
+/*
+ * NIRMAQ design tokens + UI consistency layer (21 Dec 2026 UI audit).
+ * Benchmark: Chrome UI guidance + Material Design 3 + WCAG 2.2 AA.
+ * Imported last in App.tsx so equal-specificity rules here converge the
+ * legacy per-surface CSS (index / marketing / experience / platform /
+ * requirement) onto one system without rewriting 6,600 lines of CSS.
+ * Brand is owner-locked: navy #141D39, ivory, Playfair Display + DM Sans.
+ */
+
+:root {
+  /* Colour roles */
+  --nq-primary: #141d39;
+  --nq-on-primary: #ffffff;
+  --nq-primary-hover: #253c60;
+  --nq-accent: #0c5f9f; /* text-safe blue, 6.8:1 on white */
+  --nq-accent-bright: #2f9fdf; /* decorative / large only, 2.94:1 */
+  --nq-surface: #faf7f1; /* ivory */
+  --nq-surface-bright: #fffdf9;
+  --nq-surface-container: #f2eee6;
+  --nq-on-surface: #141d39;
+  --nq-on-surface-variant: #4c5a6e; /* 6.4:1 on ivory */
+  --nq-outline: #c9d2de;
+  --nq-outline-strong: #8fa1b5;
+  --nq-error: #9b2430;
+  --nq-success: #1e6b57;
+  --nq-focus: #0c5f9f;
+
+  /* Typography: Playfair display, DM Sans text/UI, DM Mono data only */
+  --nq-font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --nq-font-sans: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --nq-font-mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --nq-text-display: clamp(2.5rem, 5vw, 4rem);
+  --nq-text-headline: clamp(1.75rem, 3.2vw, 2.625rem);
+  --nq-text-title: 1.25rem;
+  --nq-text-body: 1rem;
+  --nq-text-body-small: 0.875rem;
+  --nq-text-label: 0.875rem;
+  --nq-text-caption: 0.75rem;
+
+  /* Spacing (8dp grid), shape, elevation, motion */
+  --nq-space-1: 0.25rem;
+  --nq-space-2: 0.5rem;
+  --nq-space-3: 0.75rem;
+  --nq-space-4: 1rem;
+  --nq-space-6: 1.5rem;
+  --nq-space-8: 2rem;
+  --nq-space-12: 3rem;
+  --nq-space-16: 4rem;
+  --nq-radius-sm: 0.5rem;
+  --nq-radius-md: 0.75rem;
+  --nq-radius-lg: 1rem;
+  --nq-radius-full: 999px;
+  --nq-elevation-1: 0 1px 2px rgba(20, 29, 57, 0.06), 0 4px 16px rgba(20, 29, 57, 0.06);
+  --nq-elevation-2: 0 2px 4px rgba(20, 29, 57, 0.08), 0 12px 32px rgba(20, 29, 57, 0.1);
+  --nq-elevation-3: 0 4px 8px rgba(20, 29, 57, 0.1), 0 24px 56px rgba(20, 29, 57, 0.16);
+  --nq-motion-fast: 150ms;
+  --nq-motion-medium: 200ms;
+  --nq-motion-slow: 300ms;
+  --nq-ease: cubic-bezier(0.2, 0, 0, 1);
+  --nq-container: 1200px;
+  --nq-target: 48px;
+
+  /* Converge legacy aliases onto canonical roles */
+  --ink: var(--nq-primary);
+  --ink-soft: var(--nq-on-surface-variant);
+  --paper: var(--nq-surface);
+  --paper-bright: var(--nq-surface-bright);
+  --line: var(--nq-outline);
+  --orange: var(--nq-accent-bright);
+  --orange-deep: var(--nq-accent);
+  --green: var(--nq-success);
+  --red: var(--nq-error);
+  --font-display: var(--nq-font-display);
+  --app-font-sans: var(--nq-font-sans);
+  --app-font-serif: var(--nq-font-display);
+  --app-font-mono: var(--nq-font-mono);
+}
+
+/* Base typography */
+body {
+  font-family: var(--nq-font-sans);
+  font-size: var(--nq-text-body);
+  line-height: 1.6;
+  color: var(--nq-on-surface);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font-family: inherit; }
+
+/* Headings use the display serif everywhere, not only on the home page */
+.renova-experience h1,
+.renova-experience h2,
+.experience-hero h1,
+.public-page h1,
+.public-page h2 {
+  font-family: var(--nq-font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+.renova-experience h3,
+.public-page h3 {
+  font-family: var(--nq-font-sans);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Eyebrows/labels: DM Sans tracked uppercase (mono reserved for data) */
+.section-kicker,
+.eyebrow,
+.nav-caption,
+.tiny-label,
+.feature-label,
+.experience-eyebrow,
+.drawer-label {
+  font-family: var(--nq-font-sans);
+  font-size: var(--nq-text-caption);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* Containers align to one width */
+.experience-container,
+.experience-header-inner { width: min(var(--nq-container), calc(100% - 48px)); }
+@media (max-width: 600px) {
+  .experience-container,
+  .experience-header-inner { width: calc(100% - 32px); }
+}
+
+/* One button hierarchy across every legacy variant */
+.button,
+.experience-button,
+.stitch-primary-button,
+.stitch-details-button,
+.platform-primary-button,
+.platform-secondary-button {
+  min-height: var(--nq-target);
+  padding: 0 var(--nq-space-6);
+  border-radius: var(--nq-radius-md);
+  font-family: var(--nq-font-sans);
+  font-size: var(--nq-text-label);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  gap: var(--nq-space-2);
+  transition:
+    background-color var(--nq-motion-medium) var(--nq-ease),
+    border-color var(--nq-motion-medium) var(--nq-ease),
+    color var(--nq-motion-medium) var(--nq-ease),
+    transform var(--nq-motion-fast) var(--nq-ease),
+    box-shadow var(--nq-motion-medium) var(--nq-ease);
+}
+.button:active,
+.experience-button:active,
+.stitch-primary-button:active,
+.platform-primary-button:active,
+.platform-secondary-button:active { transform: translateY(0) scale(0.99); }
+.button:disabled,
+.experience-button:disabled,
+.stitch-primary-button:disabled,
+.platform-primary-button:disabled,
+.platform-secondary-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.experience-text-button,
+.text-link,
+.subtle-button {
+  font-size: var(--nq-text-body-small);
+  font-weight: 600;
+  color: var(--nq-accent);
+  min-height: 44px;
+  align-items: center;
+}
+
+/* Icon buttons and nav meet touch-target floor */
+.icon-button,
+.notification-button,
+.save-button,
+.experience-menu {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--nq-radius-md);
+}
+.experience-header nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--nq-text-body-small);
+}
+.nav-link { min-height: var(--nq-target); border-radius: var(--nq-radius-sm); font-size: var(--nq-text-body-small); }
+.filter-chip {
+  min-height: 40px;
+  padding: 0 var(--nq-space-4);
+  border-radius: var(--nq-radius-full);
+  font-size: var(--nq-text-caption);
+  font-weight: 600;
+}
+
+/* One text-field treatment; 16px text prevents iOS focus zoom */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]):not([type="range"]),
+select,
+textarea {
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--nq-on-surface);
+}
+.assessment-form input,
+.assessment-form select,
+.brief-field input,
+.brief-field select,
+.brief-field textarea,
+.live-field input,
+.live-field select,
+.live-field textarea,
+.experience-field input,
+.experience-field select,
+.experience-field textarea,
+.introduction-card textarea {
+  min-height: 52px;
+  padding: var(--nq-space-3) var(--nq-space-4);
+  border: 1px solid var(--nq-outline-strong);
+  border-radius: var(--nq-radius-md);
+  background: var(--nq-surface-bright);
+  transition:
+    border-color var(--nq-motion-medium) var(--nq-ease),
+    box-shadow var(--nq-motion-medium) var(--nq-ease);
+}
+.assessment-form input:focus,
+.assessment-form select:focus,
+.brief-field input:focus,
+.brief-field select:focus,
+.brief-field textarea:focus,
+.live-field input:focus,
+.live-field select:focus,
+.live-field textarea:focus,
+.experience-field input:focus,
+.experience-field select:focus,
+.experience-field textarea:focus,
+.introduction-card textarea:focus {
+  border-color: var(--nq-accent);
+  box-shadow: 0 0 0 3px rgba(12, 95, 159, 0.18);
+  outline: none;
+}
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] { border-color: var(--nq-error); }
+
+/* Form labels, helper and error text at readable sizes */
+.assessment-form label,
+.brief-field label,
+.live-field label,
+.experience-field label {
+  font-size: var(--nq-text-body-small);
+  font-weight: 600;
+  color: var(--nq-on-surface);
+}
+.brief-field small,
+.brief-field-error,
+.experience-field-error,
+.working-field-error,
+.form-error {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.brief-field-error,
+.experience-field-error,
+.working-field-error { color: var(--nq-error); font-weight: 500; }
+
+/* Cards, panels, chips share shape and elevation */
+.metric-card,
+.panel,
+.professional-card,
+.regulation-row,
+.project-mini-list,
+.assessment-form,
+.experience-tentative-card,
+.live-list-card,
+.live-nested-card,
+.platform-panel,
+.intro-summary,
+.review-card {
+  border-radius: var(--nq-radius-lg);
+  border-color: var(--nq-outline);
+}
+.metric-card,
+.professional-card,
+.experience-tentative-card,
+.live-list-card { box-shadow: var(--nq-elevation-1); }
+.professional-card:hover,
+.experience-tentative-card:hover { box-shadow: var(--nq-elevation-2); }
+.status-pill,
+.specialty-list span,
+.organization-detail-chip,
+.platform-demo-badge {
+  min-height: 28px;
+  padding: 2px var(--nq-space-3);
+  border-radius: var(--nq-radius-full);
+  font-family: var(--nq-font-sans);
+  font-size: var(--nq-text-caption);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Workspace tables/lists: readable rows */
+.project-mini-row,
+.activity-item,
+.regulation-row { font-size: var(--nq-text-body-small); }
+
+/* Lucide: consistent stroke, 20px inside buttons/nav */
+svg.lucide { stroke-width: 1.75; }
+.button svg.lucide,
+.experience-button svg.lucide,
+.stitch-primary-button svg.lucide,
+.platform-primary-button svg.lucide,
+.platform-secondary-button svg.lucide,
+.nav-link svg.lucide {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+/* Visible focus everywhere (was present in only 4 of 11 CSS files) */
+:focus-visible {
+  outline: 3px solid var(--nq-focus);
+  outline-offset: 2px;
+  border-radius: var(--nq-radius-sm);
+}
+
+/* Motion: one system, respect reduced motion globally */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Live validation: counters, hints, required markers, disabled submit */
+.field-counter {
+  display: block;
+  margin-top: var(--nq-space-1);
+  font-size: var(--nq-text-caption);
+  color: var(--nq-on-surface-variant);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.field-counter--near { color: var(--nq-error); font-weight: 600; }
+.field-hint {
+  display: block;
+  margin-top: var(--nq-space-1);
+  font-size: 0.8125rem;
+  color: var(--nq-on-surface-variant);
+}
+.submit-hint {
+  margin: var(--nq-space-3) 0 0;
+  font-size: var(--nq-text-body-small);
+  color: var(--nq-on-surface-variant);
+}
+.required-mark { color: var(--nq-error); font-weight: 700; }
+.optional-mark { color: var(--nq-on-surface-variant); font-weight: 400; }
+.experience-field-error,
+.working-field-error,
+.brief-field-error {
+  display: block;
+  margin-top: var(--nq-space-1);
+  color: var(--nq-error);
+  font-weight: 500;
+}
+button[type="submit"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}

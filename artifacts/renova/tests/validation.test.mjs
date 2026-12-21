@@ -374,3 +374,89 @@ test("no emojis or pictographic glyphs in frontend source; Lucide icons used", (
   assert.match(read("package.json"), /"lucide-react"/);
   assert.doesNotMatch(read("src/experience/Home.tsx"), /react-icons/);
 });
+
+test("live validation: regexes for name, city, organisation", async () => {
+  const {
+    isValidPersonName,
+    isValidCityName,
+    isValidOrganizationName,
+  } = await import("../src/lib/validation.ts");
+  for (const ok of ["Anita Desai", "A. B. Desai", "Mary-Jane O'Brien", "José D'Souza"])
+    assert.equal(isValidPersonName(ok), true, ok);
+  for (const bad of ["Anita123", "Anita@Desai", "A", "", "Anita<script>"])
+    assert.equal(isValidPersonName(bad), false, bad);
+  assert.equal(isValidCityName("Navi Mumbai"), true);
+  assert.equal(isValidCityName("Mumbai400001"), false);
+  for (const ok of ["Shanti Sagar CHS", "ABC Developers Pvt. Ltd.", "A & B Associates (LLP)"])
+    assert.equal(isValidOrganizationName(ok), true, ok);
+  assert.equal(isValidOrganizationName("Org<script>"), false);
+  // Enquiry validator enforces the same regexes.
+  assert.ok(validateEnquiryFields({ ...validEnquiry, name: "Anita123" }).name);
+  assert.ok(validateEnquiryFields({ ...validEnquiry, city: "Mumbai1" }).city);
+});
+
+test("live validation: sanitisers filter as the user types", async () => {
+  const { sanitizeFieldValue } = await import("../src/lib/validation.ts");
+  assert.equal(sanitizeFieldValue("phone", "+91 abc 98200-12345"), "+91  98200-12345");
+  assert.equal(sanitizeFieldValue("phone", "98+200"), "98200");
+  assert.equal(sanitizeFieldValue("name", "Anita123 Desai!"), "Anita Desai");
+  assert.equal(sanitizeFieldValue("city", "Mumbai400001"), "Mumbai");
+  assert.equal(sanitizeFieldValue("email", " a b@c.in "), "ab@c.in");
+  assert.equal(sanitizeFieldValue("experience", "8 years"), "8");
+  assert.equal(sanitizeFieldValue("experience", "123"), "12");
+  assert.equal(sanitizeFieldValue("message", "hi\u0007there\nline"), "hithere\nline");
+  assert.equal(sanitizeFieldValue("subject", "hi\r\nBcc: x"), "hiBcc: x");
+});
+
+test("live validation: submit disabled until valid, consent and honeypot gate", async () => {
+  const { validateLiveEnquiry, isFormValid, characterCounter } =
+    await import("../src/lib/validation.ts");
+  // Empty form: invalid, submit must stay disabled.
+  let live = validateLiveEnquiry({
+    name: "", email: "", phone: "", organizationName: "", city: "",
+    actorType: "", subject: "", message: "", consent: false, website: "",
+  });
+  assert.equal(live.isValid, false);
+  assert.ok(Object.keys(live.errors).length >= 8);
+  // Fixing fields one by one clears errors live; consent still gates.
+  live = validateLiveEnquiry({ ...validEnquiry, consent: false, website: "" });
+  assert.equal(live.isValid, false);
+  assert.deepEqual(Object.keys(live.errors), ["consent"]);
+  // All valid + consent + empty honeypot: enabled.
+  live = validateLiveEnquiry({ ...validEnquiry, website: "" });
+  assert.equal(live.isValid, true);
+  assert.deepEqual(live.errors, {});
+  // Filled honeypot keeps submit disabled even when fields are valid.
+  live = validateLiveEnquiry({ ...validEnquiry, website: "spam" });
+  assert.equal(live.isValid, false);
+  assert.equal(isFormValid({}, ""), true);
+  assert.equal(isFormValid({}, "x"), false);
+  assert.equal(isFormValid({ name: "err" }, ""), false);
+  // Counter state.
+  assert.deepEqual(characterCounter("hello", 5000), {
+    count: 5, max: 5000, remaining: 4995, nearLimit: false,
+  });
+  assert.equal(characterCounter("x".repeat(4600), 5000).nearLimit, true);
+});
+
+test("live validation: all four enquiry forms wire live state and disabled submit", () => {
+  const forms = [
+    "src/experience/ContactForm.tsx",
+    "src/App.tsx",
+    "src/experience/IntakeForm.tsx",
+    "src/experience/FeasibilityCheck.tsx",
+  ];
+  for (const rel of forms) {
+    const source = read(rel);
+    assert.match(source, /useLiveValidation/, rel);
+    assert.match(source, /onBlurCapture=\{live\.onBlurCapture\}/, rel);
+    assert.match(source, /!live\.isValid/, `${rel} disabled until valid`);
+    assert.match(source, /submit-hint/, `${rel} disabled reason hint`);
+    assert.match(source, /aria-live="polite"/, `${rel} live errors`);
+    assert.match(source, /sanitizeFieldValue/, `${rel} input filtering`);
+    assert.match(source, /markAllTouched/, `${rel} submit backstop`);
+  }
+  // Character counters on message fields.
+  assert.match(read("src/experience/ContactForm.tsx"), /field-counter/);
+  assert.match(read("src/App.tsx"), /field-counter/);
+});
