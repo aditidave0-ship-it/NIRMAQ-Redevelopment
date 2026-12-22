@@ -663,15 +663,18 @@ export function SocietyFeasibility() {
                   <InputField label="Building age (years)" name="approximateBuildingAge" value={form.approximateBuildingAge} onChange={setField} type="number" />
                   <label className="live-field">
                     <span>Road width (metres, optional)</span>
-                    <select value={form.roadWidth} onChange={(event) => setField("roadWidth", event.target.value)}>
+                    <select value={form.roadWidth.startsWith("Other:") ? "Other" : form.roadWidth} onChange={(event) => setField("roadWidth", event.target.value)}>
                       <option value="">Not provided</option>
                       {["6.10", "9.15", "12.20", "13.40", "18.30", "27.45", "36.60", "Other", "Not sure"].map((width) => (
                         <option key={width} value={width}>{width === "Other" || width === "Not sure" ? width : width + " m"}</option>
                       ))}
-                      {form.roadWidth && !["6.10", "9.15", "12.20", "13.40", "18.30", "27.45", "36.60", "Other", "Not sure"].includes(form.roadWidth) && (
+                      {form.roadWidth && !form.roadWidth.startsWith("Other:") && !["6.10", "9.15", "12.20", "13.40", "18.30", "27.45", "36.60", "Other", "Not sure"].includes(form.roadWidth) && (
                         <option value={form.roadWidth}>{form.roadWidth}</option>
                       )}
                     </select>
+                    {(form.roadWidth === "Other" || form.roadWidth.startsWith("Other:")) && (
+                      <input aria-label="Other road width in metres" type="number" min="0.01" step="any" value={form.roadWidth.startsWith("Other:") ? form.roadWidth.slice(6).trim() : ""} onChange={(event) => setField("roadWidth", "Other: " + event.target.value)} />
+                    )}
                     <small>Indicative only; NIRMAQ will verify against planning records.</small>
                   </label>
                   <InputField label="Number of buildings" name="numberBuildings" value={form.numberBuildings} onChange={setField} type="number" />
