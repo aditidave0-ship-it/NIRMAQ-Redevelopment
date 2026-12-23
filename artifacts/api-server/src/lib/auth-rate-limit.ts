@@ -37,6 +37,10 @@ export type AuthRateLimitAction =
   // mind. Authenticated users share the same bucket (the route is public
   // and the visitor id is the subject, not the account).
   | "ANALYTICS_CONSENT"
+  // Society feasibility form document uploads (23 Dec 2026): bounded per
+  // enquiry (the hard cap is 5 documents, enforced atomically by the
+  // slot reservation in routes/society-enquiries.ts) and per IP.
+  | "SOCIETY_ENQUIRY_DOCUMENT"
   // Prompt J Run 2 follow-up, Task 8 (B4) — logged-in password change.
   // Counted the same way as LOGIN (failures only, see recordAuthFailure):
   // a stolen session must not be usable to brute-force the current
@@ -125,6 +129,10 @@ export const AUTH_RATE_LIMIT_POLICIES: Record<
   // Prompt J Run 4 (H3-1) — analytics consent writes from anonymous
   // visitors: 20/hr per IP (see the action comment above).
   ANALYTICS_CONSENT: { limit: 20, windowMs: 60 * 60 * 1000 },
+  // Society document uploads: 20/day per enquiry (10x that per IP at the
+  // call site) — far above the 5-document cap, so legitimate retries
+  // never hit it; it bounds token-holder upload floods.
+  SOCIETY_ENQUIRY_DOCUMENT: { limit: 20, windowMs: 24 * 60 * 60 * 1000 },
   // Prompt J Run 2 follow-up, Task 8 (B4) — same budget as LOGIN: a
   // logged-in password change is a credential check, and the per-account
   // bucket (10 failures / 15 min) is what stops a stolen session being

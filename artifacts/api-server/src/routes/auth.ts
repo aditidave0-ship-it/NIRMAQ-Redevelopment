@@ -54,6 +54,7 @@ import {
   verifyAuthChallengeToken,
 } from "../lib/auth-challenge";
 import { logger } from "../lib/logger";
+import { rejectCrossSiteRequest } from "../lib/request-origin";
 import {
   isCommonOrPatternedPassword,
   PASSWORD_POLICY_MESSAGE,
@@ -244,58 +245,8 @@ function hasRegistrationTestAccess(request: {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-// Prompt J Run 3 (login CSRF) — a cross-site form POST can log the victim
-// in as the attacker: SameSite=Lax blocks a cross-site request from
-// SENDING the session cookie, but not from SETTING one. A plain HTML form
-// always sends an Origin header in a modern browser, so when Origin (or,
-// failing that, Referer) is present it must name an origin the team
-// configured — the CORS allow-list, or the app URL. Requests with neither
-// header (curl, server-to-server, the staging runner, undici fetch) are
-// unaffected, and normal browser login keeps working.
-function requestOrigin(request: {
-  get(name: string): string | undefined;
-}): string | null {
-  const origin = request.get("origin");
-  if (origin !== undefined)
-    return origin.length <= 2048 ? origin : "oversized-origin";
-  const referer = request.get("referer");
-  if (referer === undefined) return null;
-  if (referer.length > 2048) return "oversized-referer";
-  try {
-    return new URL(referer).origin;
-  } catch {
-    return referer; // unparseable: never allow-listed, so refused below
-  }
-}
-
-function isAllowedRequestOrigin(origin: string): boolean {
-  const allowed = new Set<string>();
-  for (const item of (process.env.CORS_ORIGINS ?? "").split(",")) {
-    const value = item.trim().replace(/\/$/, "");
-    if (value) allowed.add(value);
-  }
-  const appUrl = process.env.RENOVA_APP_URL?.trim().replace(/\/$/, "");
-  if (appUrl) {
-    allowed.add(appUrl);
-    try {
-      allowed.add(new URL(appUrl).origin);
-    } catch {
-      // An unparseable app URL adds nothing; the raw value above still applies.
-    }
-  }
-  return allowed.has(origin);
-}
-
-// Returns true when the request was refused (response already sent).
-function rejectCrossSiteRequest(
-  request: { get(name: string): string | undefined },
-  response: { status(code: number): { json(body: unknown): unknown } },
-): boolean {
-  const origin = requestOrigin(request);
-  if (origin === null || isAllowedRequestOrigin(origin)) return false;
-  response.status(403).json({ error: "Request origin is not allowed" });
-  return true;
-}
+// Prompt J Run 3 (login CSRF) — the origin guard lives in
+// lib/request-origin.ts, shared with the society enquiry routes.
 
 // Prompt J Run 3 (register enumeration) — the neutral registration
 // response, identical for a new email and an already-registered one.

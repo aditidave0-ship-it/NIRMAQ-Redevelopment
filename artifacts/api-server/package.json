@@ -13,7 +13,8 @@
     "test:privacy": "node tests/run-privacy-integration.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:staging": "node tests/run-staging.mjs --check",
-    "staging:local": "node tests/run-staging.mjs --serve"
+    "staging:local": "node tests/run-staging.mjs --serve",
+    "test:society-enquiries": "node tests/run-society-enquiries.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.8.0",

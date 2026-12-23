@@ -17,7 +17,10 @@ import {
   validateNumericField,
   validateTextField,
 } from "../src/lib/validation.ts";
-import { validateSocietyStep1Fields } from "../src/experience/feasibility-check.ts";
+import {
+  EMPTY_SOCIETY_ENQUIRY,
+  validateSocietyEnquiryFields,
+} from "../src/experience/feasibility-check.ts";
 import { validateIntakeFormFields } from "../src/experience/intake-form.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -252,25 +255,23 @@ test("validation helpers: file type/size/count", () => {
   );
 });
 
-test("feasibility Step 1: per-field errors use shared contact rules", () => {
-  const errors = validateSocietyStep1Fields({
+test("society details form: per-field errors use shared contact rules", () => {
+  const errors = validateSocietyEnquiryFields({
+    ...EMPTY_SOCIETY_ENQUIRY,
     plotAreaSqm: "abc",
-    totalMembers: "40",
     residentialMembers: "36",
     commercialMembers: "4",
-    totalAreaSqm: "1858",
-    residentialAreaSqm: "1672",
-    commercialAreaSqm: "186",
     buildingAgeYears: "999",
     societyName: "Shanti Sagar CHS",
     contactName: "Anita Desai",
     phone: "12345",
     email: "not-an-email",
     consent: false,
-    website: "",
   });
   assert.ok(errors.plotAreaSqm);
   assert.ok(errors.buildingAgeYears);
+  assert.ok(errors.districtCode);
+  assert.ok(errors.address);
   assert.ok(errors.phone);
   assert.ok(errors.email);
   assert.ok(errors.consent);
@@ -322,7 +323,7 @@ test("all enquiry forms validate inline, focus first error, guard double submit"
   const forms = {
     "src/experience/ContactForm.tsx": /validateEnquiryFields/,
     "src/App.tsx": /validateEnquiryFields/,
-    "src/experience/FeasibilityCheck.tsx": /validateSocietyStep1Fields/,
+    "src/experience/FeasibilityCheck.tsx": /validateSocietyEnquiryFields/,
     "src/experience/IntakeForm.tsx": /validateIntakeFormFields/,
     "src/experience/FeasibilityDashboard.tsx": /validateDashboardSendFields/,
     "src/experience/FeasibilityDocuments.tsx": /validateDocumentsSendFields/,
