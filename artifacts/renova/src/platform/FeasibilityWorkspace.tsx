@@ -658,59 +658,49 @@ export function SocietyFeasibility() {
               )}
               {step === 2 && (
                 <div className="feasibility-fields">
-                  {technicalFields.map(([name, label]) => (
-                    <div key={name}>
-                      <InputField
-                        label={label}
-                        name={name}
-                        value={form[name]}
-                        onChange={setField}
-                        type={
-                          [
-                            "numberBuildings",
-                            "numberWings",
-                            "residentialUnits",
-                            "commercialUnits",
-                            "approximateBuildingAge",
-                          ].includes(name)
-                            ? "number"
-                            : "text"
-                        }
-                        disabled={unknownFields.includes(name)}
-                      />
-                      <label className="live-check">
-                        <input
-                          type="checkbox"
-                          checked={unknownFields.includes(name)}
-                          onChange={(event) =>
-                            toggleUnknown(name, event.target.checked)
-                          }
-                        />
-                        <span>I don&apos;t know</span>
-                      </label>
-                    </div>
-                  ))}
+                  <h3>Building and site details</h3>
+                  <InputField label="Plot area (sq. m.)" name="plotArea" value={form.plotArea} onChange={setField} />
+                  <InputField label="Building age (years)" name="approximateBuildingAge" value={form.approximateBuildingAge} onChange={setField} type="number" />
+                  <label className="live-field">
+                    <span>Road width (metres, optional)</span>
+                    <select value={form.roadWidth.startsWith("Other:") ? "Other" : form.roadWidth} onChange={(event) => setField("roadWidth", event.target.value)}>
+                      <option value="">Not provided</option>
+                      {["6.10", "9.15", "12.20", "13.40", "18.30", "27.45", "36.60", "Other", "Not sure"].map((width) => (
+                        <option key={width} value={width}>{width === "Other" || width === "Not sure" ? width : width + " m"}</option>
+                      ))}
+                      {form.roadWidth && !form.roadWidth.startsWith("Other:") && !["6.10", "9.15", "12.20", "13.40", "18.30", "27.45", "36.60", "Other", "Not sure"].includes(form.roadWidth) && (
+                        <option value={form.roadWidth}>{form.roadWidth}</option>
+                      )}
+                    </select>
+                    {(form.roadWidth === "Other" || form.roadWidth.startsWith("Other:")) && (
+                      <input aria-label="Other road width in metres" type="number" min="0.01" step="any" value={form.roadWidth.startsWith("Other:") ? form.roadWidth.slice(6).trim() : ""} onChange={(event) => setField("roadWidth", "Other: " + event.target.value)} />
+                    )}
+                    <small>Indicative only; NIRMAQ will verify against planning records.</small>
+                  </label>
+                  <InputField label="Number of buildings" name="numberBuildings" value={form.numberBuildings} onChange={setField} type="number" />
+                  <InputField label="Number of wings" name="numberWings" value={form.numberWings} onChange={setField} type="number" />
+                  <InputField label="Existing floors" name="existingFloors" value={form.existingFloors} onChange={setField} />
+                  <h3>Members</h3>
+                  <div className="live-field-row">
+                    <InputField label="Residential members" name="residentialUnits" value={form.residentialUnits} onChange={setField} type="number" />
+                    <InputField label="Commercial members / shops" name="commercialUnits" value={form.commercialUnits} onChange={setField} type="number" />
+                  </div>
+                  <label className="live-field">
+                    <span>Total members (automatic)</span>
+                    <input readOnly value={form.residentialUnits === "" && form.commercialUnits === "" ? "" : String((Number(form.residentialUnits) || 0) + (Number(form.commercialUnits) || 0))} />
+                  </label>
+                  <InputField label="Existing built-up information" name="existingBuiltUpInformation" value={form.existingBuiltUpInformation} onChange={setField} />
+                  <InputField label="Existing parking" name="existingParking" value={form.existingParking} onChange={setField} />
+                  <InputField label="Existing amenities" name="existingAmenities" value={form.existingAmenities} onChange={setField} />
                 </div>
               )}
               {step === 3 && (
                 <div className="feasibility-fields">
-                  {regulatoryFields.map(([name, label]) => (
+                  {regulatoryFields.filter(([name]) => name !== "roadWidth").map(([name, label]) => (
                     <div key={name}>
-                      <TextField
-                        label={label}
-                        name={name}
-                        value={form[name]}
-                        onChange={setField}
-                        disabled={unknownFields.includes(name)}
-                      />
+                      <TextField label={label} name={name} value={form[name]} onChange={setField} disabled={unknownFields.includes(name)} />
                       <label className="live-check">
-                        <input
-                          type="checkbox"
-                          checked={unknownFields.includes(name)}
-                          onChange={(event) =>
-                            toggleUnknown(name, event.target.checked)
-                          }
-                        />
+                        <input type="checkbox" checked={unknownFields.includes(name)} onChange={(event) => toggleUnknown(name, event.target.checked)} />
                         <span>I don&apos;t know</span>
                       </label>
                     </div>
