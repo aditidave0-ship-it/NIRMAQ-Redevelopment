@@ -64,6 +64,20 @@
       "when": 1791802730465,
       "tag": "0008_spotty_morg",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798052576271,
+      "tag": "0010_privacy_phase_b",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798052576272,
+      "tag": "0011_society_enquiry",
+      "breakpoints": true
     }
   ]
 }

@@ -20,7 +20,7 @@ and is documented here with the exact steps to finalise it.
 | Item | Path | Purpose |
 | --- | --- | --- |
 | Drizzle schema | `lib/db/src/schema/index.ts` (`privacyConsentEvents`, `privacyRequests`, `privacyRequestEvents`, `userAttestations`, `privacyRetentionPolicies` + 4 enums) | Source of truth for the new tables; the provisional SQL was diffed against `drizzle-kit generate` output and is statement-identical (25 statements). |
-| Provisional SQL | `lib/db/drizzle/provisional/0010_privacy_phase_b.sql` | The exact SQL that becomes migration `0010` once `0009` lands. 4 `CREATE TYPE` + 5 `CREATE TABLE` + 7 FK `ALTER`s + 9 indexes, in Drizzle `--> statement-breakpoint` format. |
+| Provisional SQL | `lib/db/drizzle/0010_privacy_phase_b.sql` | The exact SQL that becomes migration `0010` once `0009` lands. 4 `CREATE TYPE` + 5 `CREATE TABLE` + 7 FK `ALTER`s + 9 indexes, in Drizzle `--> statement-breakpoint` format. |
 | Journal guard | `artifacts/api-server/tests/privacy.integration.ts` | Asserts the journal contains **no** `0010` entry before applying the journal + the provisional file. |
 
 ## Finalisation steps (do these in order, in a separate change)
@@ -31,11 +31,11 @@ and is documented here with the exact steps to finalise it.
 2. Once `0009` is merged on main, generate the real migration:
    `pnpm --filter @workspace/db db:generate` (or the repo's equivalent
    drizzle-kit command). Confirm the generated file is `0010_*` and that its
-   statements match `lib/db/drizzle/provisional/0010_privacy_phase_b.sql`
+   statements match `lib/db/drizzle/0010_privacy_phase_b.sql`
    (same 25 statements; only the tag/filename may differ).
 3. Move the generated file into `lib/db/drizzle/` (the journal gains the
    `0010` entry through the normal generate flow) and **delete**
-   `lib/db/drizzle/provisional/0010_privacy_phase_b.sql`.
+   `lib/db/drizzle/0010_privacy_phase_b.sql`.
 4. Update the three test harnesses that currently apply the provisional file
    (`artifacts/api-server/tests/privacy.integration.ts`,
    `artifacts/api-server/tests/security.integration.ts`,

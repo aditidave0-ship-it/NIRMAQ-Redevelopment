@@ -38,18 +38,6 @@ for (const entry of journal.entries)
   await engine.exec(
     await readFile(`../../lib/db/drizzle/${entry.tag}.sql`, "utf8"),
   );
-await engine.exec(
-  await readFile(
-    "../../lib/db/drizzle/provisional/0010_privacy_phase_b.sql",
-    "utf8",
-  ),
-);
-await engine.exec(
-  await readFile(
-    "../../lib/db/drizzle/provisional/0011_society_enquiry.sql",
-    "utf8",
-  ),
-);
 
 const app = express();
 app.set("trust proxy", 1);

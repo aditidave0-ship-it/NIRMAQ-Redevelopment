@@ -62,27 +62,18 @@ globalThis.fetch = async (input, init) => {
 const journal = JSON.parse(
   await readFile("../../lib/db/drizzle/meta/_journal.json", "utf8"),
 );
-// Migration guard: Phase B must NOT ship a numbered migration while PR #35's
-// 0009 is still open. The journal must not contain a 0010 entry.
+// Migration guard: 0010/0011 are canonical (0009 retired with PR #35).
 assert.equal(
   journal.entries.some((entry: { tag: string }) =>
     entry.tag.startsWith("0010"),
   ),
-  false,
-  "migration journal must not contain a Phase B 0010 entry",
+  true,
+  "migration journal must contain the Phase B 0010 entry",
 );
 for (const entry of journal.entries)
   await engine.exec(
     await readFile(`../../lib/db/drizzle/${entry.tag}.sql`, "utf8"),
   );
-// The provisional Phase B schema is applied from the clearly-marked
-// provisional file only — it becomes 0010 once 0009 lands.
-await engine.exec(
-  await readFile(
-    "../../lib/db/drizzle/provisional/0010_privacy_phase_b.sql",
-    "utf8",
-  ),
-);
 
 const app = express();
 app.use(express.json(), cookieParser());

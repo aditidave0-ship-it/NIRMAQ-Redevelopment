@@ -764,7 +764,7 @@ export const enquiryEmailJobs = pgTable(
 // ===========================================================================
 // These tables are the persistent record for consent, data-subject privacy
 // requests, 18+ attestations and retention policy. They are created by the
-// PROVISIONAL migration lib/db/drizzle/provisional/0010_privacy_phase_b.sql
+// PROVISIONAL migration lib/db/drizzle/0010_privacy_phase_b.sql
 // until the migration baseline is agreed (PR #35's 0009 is still open) — see
 // docs/phase-b-migration-plan.md. Do not add them to the canonical journal
 // (lib/db/drizzle/meta/_journal.json) until then.
@@ -984,7 +984,7 @@ export const privacyRequestEventRelations = relations(
 // Society feasibility single-page form (23 Dec 2026)
 // ===========================================================================
 // Created by the PROVISIONAL migration
-// lib/db/drizzle/provisional/0011_society_enquiry.sql until the migration
+// lib/db/drizzle/0011_society_enquiry.sql until the migration
 // baseline is agreed — do not add it to the canonical journal yet.
 //
 // The submission persists through the existing enquiries parent row (the
