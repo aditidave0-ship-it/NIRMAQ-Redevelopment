@@ -132,6 +132,23 @@ export async function processEnquiryEmailJobsWithSummary(
           .returning({ id: enquiryEmailJobs.id });
         return updated.length > 0;
       };
+      // Society-form enquiries may have no email (phone-only contact):
+      // an acknowledgement job for one can never be sent. Creation only
+      // queues ACKNOWLEDGEMENT when an email was given, so this is the
+      // backstop — park it for manual review instead of retrying a
+      // send to a missing address forever.
+      if (job.kind === "ACKNOWLEDGEMENT" && !enquiry.email) {
+        if (
+          await transition({
+            status: "MANUAL_REVIEW",
+            updatedAt: new Date(),
+          })
+        ) {
+          summary.processed += 1;
+          summary.manualReview += 1;
+        }
+        return;
+      }
       let brand;
       try {
         brand = getEmailBrand(env);
@@ -182,7 +199,7 @@ export async function processEnquiryEmailJobsWithSummary(
             : enquiryAcknowledgementEmail(brand, enquiry);
         const provider = options.provider ?? getEmailProvider(brand, env);
         const accepted = await provider.send({
-          to: job.kind === "ADMIN" ? adminEmail! : enquiry.email,
+          to: job.kind === "ADMIN" ? adminEmail! : enquiry.email!,
           idempotencyKey: `enquiry-${job.id}`,
           ...template,
         });

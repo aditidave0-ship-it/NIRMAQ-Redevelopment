@@ -1817,7 +1817,9 @@ try {
     subjectType: "ENQUIRY",
     subjectId: f7Enquiry.id,
   };
-  // Unauthenticated withdrawal is refused; an unknown purpose is a 400;
+  // Unauthenticated withdrawal is refused; an unknown purpose is a 400
+  // (MARKETING itself became a real purpose with the society form,
+  // 23 Dec 2026, so the unknown example is a made-up variant);
   // a non-owner (here the admin, whose email does not match the enquiry)
   // learns nothing — 404 either way.
   assert.equal(
@@ -1830,7 +1832,7 @@ try {
     (
       await request("/privacy/consent/withdraw", "POST", society.cookie, {
         ...f7WithdrawBody,
-        purpose: "MARKETING",
+        purpose: "MARKETING_BLASTS",
       })
     ).status,
     400,

@@ -17,7 +17,15 @@ export const CONSENT_VERSION = "v1";
 // subject model is ENQUIRY | ACCOUNT with a NOT NULL email, which an
 // anonymous visitor has neither of, and inventing a fake email or a new
 // subject type would need a migration the Phase B baseline forbids.
-export const CONSENT_PURPOSES = ["ENQUIRY_RESPONSE", "ANALYTICS"] as const;
+// MARKETING joined with the society feasibility form (23 Dec 2026): the
+// form's marketing checkbox is a separate, optional consent, recorded as
+// its own ledger event (marketingConsentEventForEnquiry below) and
+// withdrawable through the same purpose-checked path as the others.
+export const CONSENT_PURPOSES = [
+  "ENQUIRY_RESPONSE",
+  "ANALYTICS",
+  "MARKETING",
+] as const;
 export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
 
 export type ConsentAction = "GIVEN" | "WITHDRAWN";
@@ -41,7 +49,9 @@ export function assertConsentPurpose(
 // neither does.
 export function consentEventForEnquiry(enquiry: {
   id: string;
-  email: string;
+  // Null when the subject gave a phone number but no email (society
+  // feasibility form); the enquiry id anchors the record either way.
+  email: string | null;
   source: string;
   reference: string;
 }) {
@@ -110,6 +120,35 @@ export function analyticsConsentEvent(subject: {
     actor: "SUBJECT",
     metadata: {
       recordedVia: "analytics-consent-api",
+    },
+  };
+}
+
+// The marketing-consent event recorded when a society enquiry is
+// accepted. Separate from the enquiry-response consent above: marketing
+// is optional, so the choice is recorded either way — GIVEN when the
+// box was ticked, WITHDRAWN when it was left unticked (the same
+// denied-is-recorded convention as analyticsConsentEvent) — in the same
+// transaction as the enquiry, so the ledger always proves what was
+// chosen at submission time.
+export function marketingConsentEventForEnquiry(enquiry: {
+  id: string;
+  email: string | null;
+  reference: string;
+  marketingConsent: boolean;
+}) {
+  return {
+    subjectType: "ENQUIRY" as const,
+    subjectId: enquiry.id,
+    email: enquiry.email,
+    purpose: "MARKETING" as const,
+    consentVersion: CONSENT_VERSION,
+    action: (enquiry.marketingConsent ? "GIVEN" : "WITHDRAWN") as
+      "GIVEN" | "WITHDRAWN",
+    actor: "SUBJECT",
+    metadata: {
+      source: "SOCIETY_FEASIBILITY_FORM",
+      reference: enquiry.reference,
     },
   };
 }

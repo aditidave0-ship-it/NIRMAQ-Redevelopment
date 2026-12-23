@@ -55,6 +55,15 @@ import { closeStaleDraftFeasibilityRequests } from "../lib/feasibility-maintenan
 import { parseListPagination } from "../lib/pagination";
 import { parseEmptyBody, phoneSchema } from "../lib/validation";
 import { writeAuditLogBestEffort } from "../lib/audit";
+import { documentUploadConcurrencyGuard } from "../lib/document-upload-concurrency";
+
+// Re-exported for the existing tests; the cap itself is shared with the
+// society-enquiry upload route (lib/document-upload-concurrency.ts).
+export {
+  MAX_CONCURRENT_DOCUMENT_UPLOADS,
+  tryAcquireDocumentUploadSlot,
+  releaseDocumentUploadSlot,
+} from "../lib/document-upload-concurrency";
 
 const router: IRouter = Router();
 const optionalText = (max: number) =>
@@ -858,45 +867,6 @@ async function feasibilityUploadPrecheck(
   } catch (error) {
     return next(error);
   }
-}
-
-// In-process concurrency cap for upload parsing: at most this many
-// 10 MB bodies are buffered at once per instance. (Serverless runs
-// several instances, so this bounds per-instance memory, not global
-// throughput — the per-request quota above is the global bound.)
-export const MAX_CONCURRENT_DOCUMENT_UPLOADS = 4;
-let activeDocumentUploads = 0;
-
-export function tryAcquireDocumentUploadSlot(): boolean {
-  if (activeDocumentUploads >= MAX_CONCURRENT_DOCUMENT_UPLOADS) return false;
-  activeDocumentUploads += 1;
-  return true;
-}
-
-export function releaseDocumentUploadSlot(): void {
-  activeDocumentUploads = Math.max(0, activeDocumentUploads - 1);
-}
-
-function documentUploadConcurrencyGuard(
-  _request: Request,
-  response: Response,
-  next: NextFunction,
-) {
-  if (!tryAcquireDocumentUploadSlot()) {
-    response.setHeader("Retry-After", "5");
-    return response
-      .status(429)
-      .json({ error: "Too many requests. Please try again later." });
-  }
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    releaseDocumentUploadSlot();
-  };
-  response.once("finish", release);
-  response.once("close", release);
-  return next();
 }
 
 router.post(

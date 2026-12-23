@@ -21,6 +21,7 @@ import { relations, sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -415,7 +416,12 @@ export const enquiries = pgTable(
     reference: varchar("reference", { length: 40 }).notNull().unique(),
     name: varchar("name", { length: 160 }).notNull(),
     organizationName: varchar("organization_name", { length: 220 }).notNull(),
-    email: varchar("email", { length: 320 }).notNull(),
+    // Nullable since the society feasibility form (23 Dec 2026): that
+    // form's email is optional (phone is the required contact), so the
+    // parent row must be able to record "no email given" honestly
+    // instead of a placeholder address. Other enquiry flows still
+    // require an email in their own validation.
+    email: varchar("email", { length: 320 }),
     phone: varchar("phone", { length: 40 }).notNull(),
     city: varchar("city", { length: 160 }).notNull(),
     actorType: varchar("actor_type", { length: 80 }).notNull(),
@@ -779,7 +785,10 @@ export const privacyConsentEvents = pgTable(
     // The enquiry or user this consent belongs to. No FK: the id refers to
     // either enquiries.id (ENQUIRY) or users.id (ACCOUNT).
     subjectId: uuid("subject_id"),
-    email: varchar("email", { length: 320 }).notNull(),
+    // Nullable since the society feasibility form: consent must be
+    // recorded even when the subject gave a phone number but no email.
+    // The subjectId (enquiry id) is the record's anchor either way.
+    email: varchar("email", { length: 320 }),
     purpose: varchar("purpose", { length: 80 }).notNull(),
     consentVersion: varchar("consent_version", { length: 24 }).notNull(),
     action: consentAction("action").notNull(),
@@ -967,6 +976,152 @@ export const privacyRequestEventRelations = relations(
     actor: one(users, {
       fields: [privacyRequestEvents.actorUserId],
       references: [users.id],
+    }),
+  }),
+);
+
+// ===========================================================================
+// Society feasibility single-page form (23 Dec 2026)
+// ===========================================================================
+// Created by the PROVISIONAL migration
+// lib/db/drizzle/provisional/0011_society_enquiry.sql until the migration
+// baseline is agreed — do not add it to the canonical journal yet.
+//
+// The submission persists through the existing enquiries parent row (the
+// admin queue, status, assignment, consent ledger and email outbox all
+// key off it) plus this one-to-one details row carrying the structured
+// society data. Totals are computed server-side and stored, never
+// trusted from the client. The idempotency key is unique: a replay with
+// the same payload hash returns the original enquiry, the same key with
+// a different payload is a conflict. Only the SHA-256 hash of the
+// document-upload token is stored; the token itself is returned once, in
+// the creation response.
+export const societyEnquiryDetails = pgTable(
+  "society_enquiry_details",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    enquiryId: uuid("enquiry_id")
+      .notNull()
+      .unique()
+      .references(() => enquiries.id, { onDelete: "cascade" }),
+    societyName: varchar("society_name", { length: 220 }).notNull(),
+    ctsNumber: varchar("cts_number", { length: 80 }),
+    districtCode: varchar("district_code", { length: 80 }).notNull(),
+    districtName: varchar("district_name", { length: 180 }),
+    talukaCode: varchar("taluka_code", { length: 80 }),
+    talukaName: varchar("taluka_name", { length: 180 }),
+    villageLocality: varchar("village_locality", { length: 180 }),
+    address: text("address"),
+    googleLocation: varchar("google_location", { length: 2048 }),
+    plotAreaSqm: doublePrecision("plot_area_sqm"),
+    roadWidthKind: varchar("road_width_kind", { length: 16 }),
+    roadWidthMetres: doublePrecision("road_width_metres"),
+    buildingAgeYears: integer("building_age_years"),
+    residentialMembers: integer("residential_members").notNull(),
+    commercialMembers: integer("commercial_members").notNull(),
+    totalMembers: integer("total_members").notNull(),
+    residentialCarpetSqft: doublePrecision("residential_carpet_sqft"),
+    commercialCarpetSqft: doublePrecision("commercial_carpet_sqft"),
+    totalCarpetSqft: doublePrecision("total_carpet_sqft"),
+    remarks: text("remarks"),
+    contactName: varchar("contact_name", { length: 160 }).notNull(),
+    phone: varchar("phone", { length: 40 }).notNull(),
+    email: varchar("email", { length: 320 }),
+    consent: boolean("consent").notNull(),
+    marketingConsent: boolean("marketing_consent").notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 })
+      .notNull()
+      .unique(),
+    payloadHash: varchar("payload_hash", { length: 64 }).notNull(),
+    uploadTokenHash: varchar("upload_token_hash", { length: 64 })
+      .notNull()
+      .unique(),
+    uploadTokenExpiresAt: timestamp("upload_token_expires_at", {
+      withTimezone: true,
+    }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("society_enquiry_details_district_idx").on(table.districtCode),
+    check(
+      "society_enquiry_address_or_google",
+      sql`${table.address} IS NOT NULL OR ${table.googleLocation} IS NOT NULL`,
+    ),
+    check(
+      "society_enquiry_road_width_kind_values",
+      sql`${table.roadWidthKind} IS NULL OR ${table.roadWidthKind} IN ('preset','other','not_sure')`,
+    ),
+    check(
+      "society_enquiry_road_width_metres_positive",
+      sql`${table.roadWidthMetres} IS NULL OR ${table.roadWidthMetres} > 0`,
+    ),
+    check(
+      "society_enquiry_members_non_negative",
+      sql`${table.residentialMembers} >= 0 AND ${table.commercialMembers} >= 0 AND ${table.totalMembers} >= 0`,
+    ),
+    check(
+      "society_enquiry_areas_non_negative",
+      sql`(${table.plotAreaSqm} IS NULL OR ${table.plotAreaSqm} >= 0) AND (${table.residentialCarpetSqft} IS NULL OR ${table.residentialCarpetSqft} >= 0) AND (${table.commercialCarpetSqft} IS NULL OR ${table.commercialCarpetSqft} >= 0) AND (${table.totalCarpetSqft} IS NULL OR ${table.totalCarpetSqft} >= 0)`,
+    ),
+    check(
+      "society_enquiry_building_age_non_negative",
+      sql`${table.buildingAgeYears} IS NULL OR ${table.buildingAgeYears} >= 0`,
+    ),
+  ],
+);
+
+// Documents uploaded against a society enquiry with the one-time upload
+// token. Private Vercel Blob objects only: storageKey is internal, no
+// public URL is stored or returned, and the only read path is the
+// ADMIN-only download route streaming the private blob. Status mirrors
+// feasibility_documents (PENDING_UPLOAD reservation -> AVAILABLE) so the
+// 5-document cap is race-safe the same way.
+export const societyEnquiryDocuments = pgTable(
+  "society_enquiry_documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    enquiryId: uuid("enquiry_id")
+      .notNull()
+      .references(() => enquiries.id, { onDelete: "cascade" }),
+    fileName: varchar("file_name", { length: 500 }).notNull(),
+    contentType: varchar("content_type", { length: 160 }).notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    storageProvider: varchar("storage_provider", { length: 80 }).notNull(),
+    storageKey: varchar("storage_key", { length: 1000 }).notNull().unique(),
+    checksumSha256: varchar("checksum_sha256", { length: 64 }),
+    status: varchar("status", { length: 24 })
+      .default("PENDING_UPLOAD")
+      .notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("society_enquiry_documents_enquiry_idx").on(table.enquiryId),
+    check(
+      "society_enquiry_document_status_values",
+      sql`${table.status} IN ('PENDING_UPLOAD','AVAILABLE')`,
+    ),
+    check(
+      "society_enquiry_document_size_positive",
+      sql`${table.sizeBytes} > 0`,
+    ),
+  ],
+);
+
+export const societyEnquiryDetailsRelations = relations(
+  societyEnquiryDetails,
+  ({ one }) => ({
+    enquiry: one(enquiries, {
+      fields: [societyEnquiryDetails.enquiryId],
+      references: [enquiries.id],
+    }),
+  }),
+);
+export const societyEnquiryDocumentRelations = relations(
+  societyEnquiryDocuments,
+  ({ one }) => ({
+    enquiry: one(enquiries, {
+      fields: [societyEnquiryDocuments.enquiryId],
+      references: [enquiries.id],
     }),
   }),
 );

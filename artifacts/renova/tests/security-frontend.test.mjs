@@ -169,10 +169,9 @@ test("analytics: no visitor id or server lookup before a choice", async () => {
   }
 });
 
-test("every enquiry form carries a honeypot and the Web3Forms disclosure", async () => {
+test("every enquiry form carries a honeypot and its delivery disclosure", async () => {
   const forms = [
     "src/experience/ContactForm.tsx",
-    "src/experience/FeasibilityCheck.tsx",
     "src/experience/FeasibilityDashboard.tsx",
     "src/experience/FeasibilityDocuments.tsx",
     "src/experience/IntakeForm.tsx",
@@ -184,6 +183,16 @@ test("every enquiry form carries a honeypot and the Web3Forms disclosure", async
     assert.match(source, /Web3Forms, our enquiry delivery processor/, rel);
     assert.match(source, /system of record for enquiries/, rel);
   }
+  // The society details form posts to the NIRMAQ API instead of
+  // Web3Forms: honeypot plus authorised/18+/privacy consent, with
+  // optional marketing updates kept separate.
+  const societyForm = await read("src/experience/FeasibilityCheck.tsx");
+  assert.match(societyForm, /name="website"/);
+  assert.match(societyForm, /authorised to share these details/);
+  assert.match(societyForm, /18 or older/);
+  assert.match(societyForm, /Privacy Notice/);
+  assert.match(societyForm, /separate from the consent above/);
+  assert.doesNotMatch(societyForm, /Web3Forms/);
   const privacy = await read("src/experience/PrivacyPages.tsx");
   assert.match(privacy, /Web3Forms/);
   assert.match(privacy, /system of record for enquiries/);

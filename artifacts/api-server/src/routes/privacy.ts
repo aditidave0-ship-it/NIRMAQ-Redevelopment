@@ -1129,9 +1129,12 @@ router.post(
             .limit(1);
           // 404 either way: an authenticated user must not learn whether
           // another subject's enquiry id exists.
-          if (!enquiry || enquiry.email.toLowerCase() !== email)
+          // enquiry.email is nullable (society form, phone-only): a
+          // phone-only enquiry has no email identity to match, so it
+          // answers the same 404 as someone else's enquiry.
+          if (!enquiry || enquiry.email?.toLowerCase() !== email)
             return { outcome: "NOT_FOUND" as const };
-          subjectEmail = enquiry.email.toLowerCase();
+          subjectEmail = enquiry.email!.toLowerCase();
         } else {
           // ACCOUNT consent belongs to the caller and nobody else.
           if (input.subjectId !== request.auth!.userId)

@@ -5,6 +5,7 @@ import {
   analyticsConsentEvent,
   assertConsentPurpose,
   consentEventForEnquiry,
+  marketingConsentEventForEnquiry,
   consentWithdrawalEvent,
 } from "./consent-policy";
 
@@ -14,10 +15,14 @@ test("the enquiry-response consent purpose is valid", () => {
 
 test("an unknown consent purpose is rejected with a 400", () => {
   assert.throws(
-    () => assertConsentPurpose("MARKETING"),
+    () => assertConsentPurpose("MARKETING_BLASTS"),
     (error: { status?: number; message: string }) =>
       error.status === 400 && /Unknown consent purpose/.test(error.message),
   );
+});
+
+test("marketing is a valid consent purpose (society form, 23 Dec 2026)", () => {
+  assertConsentPurpose("MARKETING");
 });
 
 test("a consent withdrawal appends a WITHDRAWN event and deletes nothing", () => {
@@ -105,4 +110,24 @@ test("an analytics purpose is a valid purpose, not a marketing one", () => {
     () => assertConsentPurpose("ANALYTICS_TRACKING"),
     (error: { status?: number }) => error.status === 400,
   );
+});
+
+test("a marketing choice is its own ledger event, recorded either way", () => {
+  const given = marketingConsentEventForEnquiry({
+    id: "00000000-0000-0000-0000-000000000004",
+    email: null,
+    reference: "SOC-2026-ABCDEF1234",
+    marketingConsent: true,
+  });
+  assert.equal(given.purpose, "MARKETING");
+  assert.equal(given.action, "GIVEN");
+  assert.equal(given.email, null);
+  const declined = marketingConsentEventForEnquiry({
+    id: "00000000-0000-0000-0000-000000000004",
+    email: "society@example.invalid",
+    reference: "SOC-2026-ABCDEF1234",
+    marketingConsent: false,
+  });
+  assert.equal(declined.purpose, "MARKETING");
+  assert.equal(declined.action, "WITHDRAWN");
 });
