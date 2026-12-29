@@ -27,6 +27,7 @@ import { FeasibilityDocumentsPage } from "./experience/FeasibilityDocuments";
 import { FeasibilityDashboardPage } from "./experience/FeasibilityDashboard";
 import { GetStartedPage } from "./experience/GetStarted";
 import { getCanonicalUrl, getPageMeta, SITE_OG_IMAGE } from "./experience/page-meta";
+import { FREQUENTLY_ASKED_QUESTIONS, faqPageJsonLd } from "./experience/faqs";
 import { AnalyticsConsentBanner } from "./components/AnalyticsConsentBanner";
 import { initAnalytics } from "./lib/analytics";
 import { PrivacyPage } from "./experience/PrivacyPages";
@@ -2433,43 +2434,20 @@ function NetworkRegistrationPage({
   );
 }
 
-const frequentlyAskedQuestions = [
-  [
-    "When should a society consider redevelopment?",
-    "A society can begin with a feasibility review when its building has structural, functional or long-term value concerns. The first step is understanding the property and member priorities, not selecting a developer immediately.",
-  ],
-  [
-    "What information is needed to register a society?",
-    "Basic society details, location, member count, building age, property context, current documents and the services required are enough to begin.",
-  ],
-  [
-    "How does NIRMAQ verify developers and professionals?",
-    "Public profiles are sourced from public information. A listing is not a NIRMAQ verification or endorsement. Only profiles with an actual NIRMAQ verification status may be presented as verified.",
-  ],
-  [
-    "Does NIRMAQ replace a PMC, architect or legal advisor?",
-    "No. NIRMAQ organises requirements, discovery and connections. Societies should still appoint qualified independent professionals for technical and legal advice.",
-  ],
-  [
-    "How are society details protected?",
-    "Sensitive documents and contact information should only be shared after permission and an approved introduction. Public listings use limited opportunity information.",
-  ],
-  [
-    "Can developers search opportunities by location and stage?",
-    "Developer and PMC accounts can search published society opportunities by keyword and location in the authenticated marketplace. Public registration is currently closed.",
-  ],
-];
-
 function FaqPage() {
   const [openIndex, setOpenIndex] = useState(0);
   const [search, setSearch] = useState("");
-  const visible = frequentlyAskedQuestions.filter(([question, answer]) =>
+  const visible = FREQUENTLY_ASKED_QUESTIONS.filter(([question, answer]) =>
     (question + " " + answer).toLowerCase().includes(search.toLowerCase()),
   );
   return (
     <div className="marketing-site public-content-page renova-public-experience working-page">
       <PublicWorkingHeader />
       <main id="main-content">
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqPageJsonLd()) }}
+        />
         <section className="working-hero faq-hero">
           <div>
             <p>Knowledge centre · FAQs</p>
@@ -2504,7 +2482,7 @@ function FaqPage() {
                   <span>{question}</span>
                   <ChevronDown size={19} />
                 </button>
-                {openIndex === index && <p>{answer}</p>}
+                <p hidden={openIndex !== index}>{answer}</p>
               </article>
             ))}
           </div>
